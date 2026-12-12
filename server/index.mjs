@@ -324,7 +324,7 @@ app.post('/api/users', requireAuth, requireRole('admin'), (req, res) => {
     id, full_name.trim(), email.trim(), hashPassword(password),
     normalizedPhone, whatsapp_opt_in === false ? 0 : 1,
     job_title || '', department || 'Field Operations', engineer_level || 'Field Service Engineer',
-    role, specialization || 'Both'
+    role, specialization || 'SW and HW'
   );
   logAudit(req.user, 'USER_CREATED', 'user', id, { full_name, role, phone: normalizedPhone });
   const created = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, role, specialization, is_active, is_demo, created_at FROM users WHERE id = ?').get(id);
@@ -768,8 +768,8 @@ app.post('/api/visits/:id/report', requireAuth, (req, res) => {
   if (!work_performed || !actions_taken) {
     return res.status(400).json({ error: 'Work performed and actions taken are required.' });
   }
-  if (existing.service_type === 'Both' && (!software_activities?.trim() || !hardware_activities?.trim())) {
-    return res.status(400).json({ error: 'Combined (SW + HW) visits require both Software and Hardware activity records.' });
+  if ((existing.service_type === 'SW and HW' || existing.service_type === 'Both') && (!software_activities?.trim() || !hardware_activities?.trim())) {
+    return res.status(400).json({ error: 'Combined (SW and HW) visits require both Software and Hardware activity records.' });
   }
 
   const repExisting = db.prepare('SELECT id FROM visit_reports WHERE visit_id = ?').get(id);
@@ -1129,7 +1129,7 @@ app.get('/api/schedule/availability', requireAuth, requireRole('admin', 'manager
   const startTime = String(req.query.start_time || '09:00');
   const endTime = String(req.query.end_time || addHoursToTime(startTime, 2));
   const siteId = req.query.site_id ? String(req.query.site_id) : null;
-  const serviceType = String(req.query.service_type || 'Both');
+  const serviceType = String(req.query.service_type || 'SW and HW');
   const excludeVisitId = req.query.exclude_visit_id ? String(req.query.exclude_visit_id) : null;
 
   const availability = computeEngineerAvailability({

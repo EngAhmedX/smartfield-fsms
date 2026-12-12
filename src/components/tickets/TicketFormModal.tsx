@@ -22,7 +22,7 @@ export const TicketFormModal: React.FC<TicketFormModalProps> = ({ onClose }) => 
   const [contactPerson, setContactPerson] = useState(initialSite?.contact_person || '');
   const [contactPhone, setContactPhone] = useState(initialSite?.contact_phone || '');
   const [serviceType, setServiceType] = useState<ServiceType>(
-    getDefaultOptionName('service_type', 'Both') as ServiceType
+    getDefaultOptionName('service_type', 'SW and HW') as ServiceType
   );
   const [issueCategory, setIssueCategory] = useState(
     getDefaultOptionName('ticket_category', 'Software Bug / Patch')
@@ -201,7 +201,7 @@ export const TicketFormModal: React.FC<TicketFormModalProps> = ({ onClose }) => 
                         : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
                     }`}
                   >
-                    {st.name === 'Both' ? 'SW + HW' : st.name}
+                    {st.name === 'Both' ? 'SW and HW' : st.name}
                   </button>
                 ))}
               </div>

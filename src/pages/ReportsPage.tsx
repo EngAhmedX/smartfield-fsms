@@ -79,7 +79,7 @@ export const ReportsPage: React.FC = () => {
     }
 
     if (reportKind === 'monthly_visits') {
-      const cols = ['Month', 'Total Visits', 'SW', 'HW', 'SW+HW', 'Completed', 'Pending', 'Cancelled'];
+      const cols = ['Month', 'Total Visits', 'SW', 'HW', 'SW and HW', 'Completed', 'Pending', 'Cancelled'];
       const map: Record<string, any[]> = {};
       for (const v of filteredVisits) {
         const m = v.visit_date.slice(0, 7);
@@ -87,7 +87,7 @@ export const ReportsPage: React.FC = () => {
         map[m][1] += 1;
         if (v.service_type === 'SW') map[m][2] += 1;
         if (v.service_type === 'HW') map[m][3] += 1;
-        if (v.service_type === 'Both') map[m][4] += 1;
+        if (v.service_type === 'SW and HW' || v.service_type === 'Both') map[m][4] += 1;
         if (v.status === 'Completed') map[m][5] += 1;
         if (v.status === 'Pending') map[m][6] += 1;
         if (v.status === 'Cancelled') map[m][7] += 1;
@@ -97,13 +97,15 @@ export const ReportsPage: React.FC = () => {
 
     if (reportKind === 'sw_vs_hw') {
       const cols = ['Service Type', 'Total Visits', 'Completed', 'Completion Rate', 'Avg Duration (m)'];
-      const types: ServiceType[] = ['SW', 'HW', 'Both'];
+      const types: ServiceType[] = ['SW', 'HW', 'SW and HW'];
       const data = types.map((t) => {
-        const tv = filteredVisits.filter((v) => v.service_type === t);
+        const tv = filteredVisits.filter((v) =>
+          t === 'SW and HW' ? (v.service_type === 'SW and HW' || v.service_type === 'Both') : v.service_type === t
+        );
         const comp = tv.filter((v) => v.status === 'Completed');
         const durs = tv.map((v) => v.actual_duration_minutes).filter((d): d is number => Boolean(d));
         return [
-          t === 'Both' ? 'Combined (SW + HW)' : t,
+          t,
           tv.length,
           comp.length,
           tv.length ? `${Math.round((comp.length / tv.length) * 100)}%` : '0%',

@@ -13,9 +13,10 @@ import {
 } from 'lucide-react';
 import type { ServiceType, Ticket } from '../types';
 
-const SERVICE_COLORS: Record<ServiceType, string> = {
+const SERVICE_COLORS: Record<string, string> = {
   SW: '#7c3aed',
   HW: '#0891b2',
+  'SW and HW': '#0d9488',
   Both: '#0d9488',
 };
 
@@ -78,11 +79,11 @@ export const DashboardPage: React.FC<{ onOpenVisit?: (visitId: string) => void; 
   const serviceBreakdown = useMemo(() => {
     const sw = filteredVisits.filter((v) => v.service_type === 'SW').length;
     const hw = filteredVisits.filter((v) => v.service_type === 'HW').length;
-    const both = filteredVisits.filter((v) => v.service_type === 'Both').length;
+    const combined = filteredVisits.filter((v) => v.service_type === 'SW and HW' || v.service_type === 'Both').length;
     return [
       { name: 'Software (SW)', key: 'SW' as ServiceType, value: sw, color: SERVICE_COLORS.SW },
       { name: 'Hardware (HW)', key: 'HW' as ServiceType, value: hw, color: SERVICE_COLORS.HW },
-      { name: 'Combined (SW + HW)', key: 'Both' as ServiceType, value: both, color: SERVICE_COLORS.Both },
+      { name: 'SW and HW', key: 'SW and HW' as ServiceType, value: combined, color: SERVICE_COLORS['SW and HW'] },
     ];
   }, [filteredVisits]);
 
@@ -119,10 +120,11 @@ export const DashboardPage: React.FC<{ onOpenVisit?: (visitId: string) => void; 
 
   // Visits by Client
   const clientChartData = useMemo(() => {
-    const map: Record<string, { name: string; SW: number; HW: number; Both: number; total: number }> = {};
+    const map: Record<string, { name: string; SW: number; HW: number; 'SW and HW': number; total: number }> = {};
     for (const v of filteredVisits) {
-      if (!map[v.client_name]) map[v.client_name] = { name: v.client_name, SW: 0, HW: 0, Both: 0, total: 0 };
-      map[v.client_name][v.service_type] += 1;
+      if (!map[v.client_name]) map[v.client_name] = { name: v.client_name, SW: 0, HW: 0, 'SW and HW': 0, total: 0 };
+      const key = v.service_type === 'Both' ? 'SW and HW' : (v.service_type as 'SW' | 'HW' | 'SW and HW');
+      map[v.client_name][key] = (map[v.client_name][key] || 0) + 1;
       map[v.client_name].total += 1;
     }
     return Object.values(map).sort((a, b) => b.total - a.total);
@@ -433,7 +435,7 @@ export const DashboardPage: React.FC<{ onOpenVisit?: (visitId: string) => void; 
                 <Legend wrapperStyle={{ fontSize: 12 }} />
                 <Bar dataKey="SW" stackId="a" fill={SERVICE_COLORS.SW} radius={[0, 0, 0, 0]} />
                 <Bar dataKey="HW" stackId="a" fill={SERVICE_COLORS.HW} />
-                <Bar dataKey="Both" stackId="a" fill={SERVICE_COLORS.Both} radius={[0, 4, 4, 0]} />
+                <Bar dataKey="SW and HW" stackId="a" fill={SERVICE_COLORS['SW and HW']} radius={[0, 4, 4, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>

@@ -6,7 +6,7 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
 -- 1. Enum Types
 CREATE TYPE user_role AS ENUM ('admin', 'manager', 'engineer', 'call_center');
-CREATE TYPE service_type AS ENUM ('SW', 'HW', 'Both');
+CREATE TYPE service_type AS ENUM ('SW', 'HW', 'SW and HW');
 CREATE TYPE visit_priority AS ENUM ('Low', 'Medium', 'High', 'Critical');
 CREATE TYPE visit_status AS ENUM (
   'Draft',
@@ -41,7 +41,7 @@ CREATE TABLE public.profiles (
   job_title TEXT DEFAULT '',
   department TEXT DEFAULT 'Field Operations',
   role user_role NOT NULL DEFAULT 'engineer',
-  specialization service_type DEFAULT 'Both',
+  specialization service_type DEFAULT 'SW and HW',
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   avatar_url TEXT,
   is_demo BOOLEAN NOT NULL DEFAULT FALSE,
@@ -74,7 +74,7 @@ CREATE TABLE public.sites (
   gps_lng DOUBLE PRECISION,
   contact_person TEXT NOT NULL,
   contact_phone TEXT NOT NULL,
-  supported_services service_type NOT NULL DEFAULT 'Both',
+  supported_services service_type NOT NULL DEFAULT 'SW and HW',
   installed_software TEXT[] DEFAULT '{}',
   installed_hardware TEXT[] DEFAULT '{}',
   notes TEXT DEFAULT '',

@@ -68,7 +68,7 @@ export function computeEngineerAvailability({
   startTime = '09:00',
   endTime = '11:00',
   siteId = null,
-  serviceType = 'Both',
+  serviceType = 'SW and HW',
   excludeVisitId = null,
 }) {
   const reqStart = timeToMinutes(startTime);
@@ -163,7 +163,9 @@ export function computeEngineerAvailability({
       canReachOnTime;
 
     const expertiseMatch =
-      eng.specialization === 'Both' || eng.specialization === serviceType;
+      eng.specialization === 'SW and HW' ||
+      eng.specialization === 'Both' ||
+      eng.specialization === serviceType;
 
     // Recommendation Score (0 - 100)
     let score = 0;

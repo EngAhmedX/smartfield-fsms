@@ -47,7 +47,7 @@ export const AdminPage: React.FC = () => {
   const [jobTitle, setJobTitle] = useState('');
   const [department, setDepartment] = useState('Field Operations');
   const [role, setRole] = useState<UserRole>('engineer');
-  const [spec, setSpec] = useState<ServiceType>('Both');
+  const [spec, setSpec] = useState<ServiceType>('SW and HW');
 
   const isAdmin = user?.role === 'admin';
 
@@ -139,7 +139,7 @@ export const AdminPage: React.FC = () => {
     setJobTitle('');
     setDepartment('Field Operations');
     setRole('engineer');
-    setSpec('Both');
+    setSpec('SW and HW');
     setShowUserModal(true);
   };
 

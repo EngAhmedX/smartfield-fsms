@@ -32,7 +32,7 @@ export function getWhatsAppConfig() {
 }
 
 function buildMessageDetails(eventType, visit, engineer, config) {
-  const serviceLabel = visit.service_type === 'Both' ? 'SW + HW' : visit.service_type;
+  const serviceLabel = visit.service_type === 'Both' ? 'SW and HW' : visit.service_type;
   const schedule = `${visit.visit_date} (${visit.scheduled_start_time} - ${visit.scheduled_end_time})`;
   const location = `${visit.client_name} - ${visit.site_name}`;
 
@@ -276,7 +276,7 @@ export async function sendTestWhatsAppMessage({ toPhone, recipientName, actor })
         { type: 'text', text: 'TEST-0001' },
         { type: 'text', text: 'SmartField Verification' },
         { type: 'text', text: new Date().toISOString().slice(0, 10) },
-        { type: 'text', text: 'SW + HW' },
+        { type: 'text', text: 'SW and HW' },
         { type: 'text', text: 'Medium' },
       ],
       messageBody: body,

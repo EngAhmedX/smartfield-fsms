@@ -26,7 +26,7 @@ export const VisitFormModal: React.FC<VisitFormModalProps> = ({ visit, onClose }
   const [startTime, setStartTime] = useState(visit?.scheduled_start_time || '09:00');
   const [endTime, setEndTime] = useState(visit?.scheduled_end_time || '11:00');
   const [serviceType, setServiceType] = useState<ServiceType>(
-    (visit?.service_type || getDefaultOptionName('service_type', 'Both')) as ServiceType
+    (visit?.service_type === 'Both' ? 'SW and HW' : visit?.service_type || getDefaultOptionName('service_type', 'SW and HW')) as ServiceType
   );
   const [visitCategory, setVisitCategory] = useState(
     visit?.visit_category || getDefaultOptionName('visit_category', 'Technical Issue')
@@ -180,7 +180,7 @@ export const VisitFormModal: React.FC<VisitFormModalProps> = ({ visit, onClose }
                         : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
                     }`}
                   >
-                    {st.name === 'Both' ? 'SW + HW' : st.name}
+                    {st.name === 'Both' ? 'SW and HW' : st.name}
                   </button>
                 ))}
               </div>

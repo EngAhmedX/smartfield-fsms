@@ -16,7 +16,9 @@ export const ProfilePage: React.FC = () => {
   const [whatsappOptIn, setWhatsappOptIn] = useState(user.whatsapp_opt_in ?? true);
   const [jobTitle, setJobTitle] = useState(user.job_title || '');
   const [department, setDepartment] = useState(user.department || 'Field Operations');
-  const [specialization, setSpecialization] = useState<ServiceType>(user.specialization || 'Both');
+  const [specialization, setSpecialization] = useState<ServiceType>(
+    (user.specialization === 'Both' ? 'SW and HW' : user.specialization || 'SW and HW') as ServiceType
+  );
   const [password, setPassword] = useState('');
   const [saving, setSaving] = useState(false);
 

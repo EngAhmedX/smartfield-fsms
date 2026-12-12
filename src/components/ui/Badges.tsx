@@ -57,7 +57,7 @@ export const ServiceTypeBadge: React.FC<{ type: ServiceType }> = ({ type }) => {
   }
   return (
     <span className="inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 rounded-md text-xs font-semibold bg-teal-50 text-teal-700 border border-teal-200 dark:bg-teal-950/60 dark:text-teal-300 dark:border-teal-800">
-      <Layers className="w-3.5 h-3.5 shrink-0" /> SW + HW
+      <Layers className="w-3.5 h-3.5 shrink-0" /> SW and HW
     </span>
   );
 };

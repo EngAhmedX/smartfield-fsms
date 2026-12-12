@@ -22,9 +22,10 @@ const HOURS = Array.from({ length: 14 }, (_, i) => i + 7); // 07:00 .. 20:00
 const TIMELINE_START = 7 * 60;
 const TIMELINE_SPAN = 13 * 60; // 07:00 - 20:00
 
-const VISIT_BLOCK_COLORS: Record<ServiceType, string> = {
+const VISIT_BLOCK_COLORS: Record<string, string> = {
   SW: 'bg-violet-600/90 border-violet-700 text-white',
   HW: 'bg-cyan-600/90 border-cyan-700 text-white',
+  'SW and HW': 'bg-teal-600/90 border-teal-700 text-white',
   Both: 'bg-teal-600/90 border-teal-700 text-white',
 };
 

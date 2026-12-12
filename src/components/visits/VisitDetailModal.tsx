@@ -420,14 +420,14 @@ export const VisitDetailModal: React.FC<VisitDetailModalProps> = ({ visit: initi
                 />
               </div>
 
-              {(visit.service_type === 'SW' || visit.service_type === 'Both') && (
+              {(visit.service_type === 'SW' || visit.service_type === 'SW and HW' || visit.service_type === 'Both') && (
                 <div>
                   <label className="block text-xs font-semibold mb-1 text-violet-700 dark:text-violet-300">
-                    Software (SW) Activities {visit.service_type === 'Both' ? '*' : ''}
+                    Software (SW) Activities {visit.service_type === 'SW and HW' || visit.service_type === 'Both' ? '*' : ''}
                   </label>
                   <textarea
                     rows={2}
-                    required={visit.service_type === 'Both'}
+                    required={visit.service_type === 'SW and HW' || visit.service_type === 'Both'}
                     value={swActivities}
                     onChange={(e) => setSwActivities(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-violet-200 dark:border-violet-800 bg-violet-50/30 dark:bg-violet-950/20 text-sm"
@@ -436,14 +436,14 @@ export const VisitDetailModal: React.FC<VisitDetailModalProps> = ({ visit: initi
                 </div>
               )}
 
-              {(visit.service_type === 'HW' || visit.service_type === 'Both') && (
+              {(visit.service_type === 'HW' || visit.service_type === 'SW and HW' || visit.service_type === 'Both') && (
                 <div>
                   <label className="block text-xs font-semibold mb-1 text-cyan-700 dark:text-cyan-300">
-                    Hardware (HW) Activities {visit.service_type === 'Both' ? '*' : ''}
+                    Hardware (HW) Activities {visit.service_type === 'SW and HW' || visit.service_type === 'Both' ? '*' : ''}
                   </label>
                   <textarea
                     rows={2}
-                    required={visit.service_type === 'Both'}
+                    required={visit.service_type === 'SW and HW' || visit.service_type === 'Both'}
                     value={hwActivities}
                     onChange={(e) => setHwActivities(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-cyan-200 dark:border-cyan-800 bg-cyan-50/30 dark:bg-cyan-950/20 text-sm"

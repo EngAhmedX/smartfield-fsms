@@ -42,7 +42,7 @@ export function initSchema() {
       job_title TEXT DEFAULT '',
       department TEXT DEFAULT 'Field Operations',
       role TEXT NOT NULL CHECK(role IN ('admin','manager','engineer','call_center')),
-      specialization TEXT DEFAULT 'Both' CHECK(specialization IN ('SW','HW','Both')),
+      specialization TEXT DEFAULT 'SW and HW',
       is_active INTEGER NOT NULL DEFAULT 1,
       is_demo INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -72,7 +72,7 @@ export function initSchema() {
       gps_lng REAL,
       contact_person TEXT NOT NULL,
       contact_phone TEXT NOT NULL,
-      supported_services TEXT NOT NULL DEFAULT 'Both' CHECK(supported_services IN ('SW','HW','Both')),
+      supported_services TEXT NOT NULL DEFAULT 'SW and HW',
       installed_software TEXT NOT NULL DEFAULT '[]',
       installed_hardware TEXT NOT NULL DEFAULT '[]',
       notes TEXT DEFAULT '',
@@ -91,7 +91,7 @@ export function initSchema() {
       visit_date TEXT NOT NULL,
       scheduled_start_time TEXT NOT NULL,
       scheduled_end_time TEXT NOT NULL,
-      service_type TEXT NOT NULL CHECK(service_type IN ('SW','HW','Both')),
+      service_type TEXT NOT NULL,
       purpose TEXT NOT NULL,
       description TEXT DEFAULT '',
       priority TEXT NOT NULL DEFAULT 'Medium' CHECK(priority IN ('Low','Medium','High','Critical')),
@@ -196,7 +196,7 @@ export function initSchema() {
       site_id TEXT NOT NULL REFERENCES sites(id) ON DELETE RESTRICT,
       contact_person TEXT NOT NULL,
       contact_phone TEXT NOT NULL,
-      service_type TEXT NOT NULL CHECK(service_type IN ('SW','HW','Both')),
+      service_type TEXT NOT NULL,
       issue_category TEXT NOT NULL,
       issue_description TEXT NOT NULL,
       priority TEXT NOT NULL DEFAULT 'Medium' CHECK(priority IN ('Low','Medium','High','Critical')),
@@ -386,7 +386,7 @@ export function initSchema() {
 
   // Safe migrations for existing SQLite database files
   const usersTableDef = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get();
-  if (usersTableDef && !usersTableDef.sql.includes('call_center')) {
+  if (usersTableDef && (!usersTableDef.sql.includes('call_center') || usersTableDef.sql.includes("CHECK(specialization"))) {
     db.exec('PRAGMA foreign_keys = OFF;');
     db.exec(`
       CREATE TABLE users_new (
@@ -398,20 +398,56 @@ export function initSchema() {
         whatsapp_opt_in INTEGER NOT NULL DEFAULT 1,
         job_title TEXT DEFAULT '',
         department TEXT DEFAULT 'Field Operations',
+        engineer_level TEXT DEFAULT 'Field Service Engineer',
         role TEXT NOT NULL CHECK(role IN ('admin','manager','engineer','call_center')),
-        specialization TEXT DEFAULT 'Both' CHECK(specialization IN ('SW','HW','Both')),
+        specialization TEXT DEFAULT 'SW and HW',
         is_active INTEGER NOT NULL DEFAULT 1,
         is_demo INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL DEFAULT (datetime('now')),
         updated_at TEXT NOT NULL DEFAULT (datetime('now'))
       );
-      INSERT INTO users_new (id, full_name, email, password_hash, phone, whatsapp_opt_in, job_title, department, role, specialization, is_active, is_demo, created_at, updated_at)
+      INSERT INTO users_new (id, full_name, email, password_hash, phone, whatsapp_opt_in, job_title, department, engineer_level, role, specialization, is_active, is_demo, created_at, updated_at)
       SELECT id, full_name, email, password_hash, phone,
-        COALESCE(whatsapp_opt_in, 1), COALESCE(job_title, ''), COALESCE(department, 'Field Operations'),
-        role, specialization, is_active, is_demo, created_at, updated_at
+        COALESCE(whatsapp_opt_in, 1), COALESCE(job_title, ''), COALESCE(department, 'Field Operations'), COALESCE(engineer_level, 'Field Service Engineer'),
+        role, CASE WHEN specialization = 'Both' THEN 'SW and HW' ELSE specialization END, is_active, is_demo, created_at, updated_at
       FROM users;
       DROP TABLE users;
       ALTER TABLE users_new RENAME TO users;
+    `);
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
+
+  const sitesTableDef = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='sites'").get();
+  if (sitesTableDef && sitesTableDef.sql.includes("CHECK(supported_services")) {
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec(`
+      CREATE TABLE sites_new (
+        id TEXT PRIMARY KEY,
+        client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        address TEXT NOT NULL,
+        gps_lat REAL,
+        gps_lng REAL,
+        contact_person TEXT NOT NULL,
+        contact_phone TEXT NOT NULL,
+        supported_services TEXT NOT NULL DEFAULT 'SW and HW',
+        site_type TEXT DEFAULT 'Branch Office',
+        site_category TEXT DEFAULT 'Tier 1 — Mission Critical',
+        installed_software TEXT NOT NULL DEFAULT '[]',
+        installed_hardware TEXT NOT NULL DEFAULT '[]',
+        notes TEXT DEFAULT '',
+        is_demo INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      INSERT INTO sites_new (id, client_id, name, address, gps_lat, gps_lng, contact_person, contact_phone, supported_services, site_type, site_category, installed_software, installed_hardware, notes, is_demo, created_at, updated_at)
+      SELECT id, client_id, name, address, gps_lat, gps_lng, contact_person, contact_phone,
+        CASE WHEN supported_services = 'Both' THEN 'SW and HW' ELSE supported_services END,
+        COALESCE(site_type, 'Branch Office'), COALESCE(site_category, 'Tier 1 — Mission Critical'),
+        installed_software, installed_hardware, notes, is_demo, created_at, updated_at
+      FROM sites;
+      DROP TABLE sites;
+      ALTER TABLE sites_new RENAME TO sites;
     `);
     db.exec('PRAGMA foreign_keys = ON;');
   }
@@ -443,6 +479,15 @@ export function initSchema() {
   }
 
   seedConfigMasterData();
+
+  // Migrate any legacy 'Both' labels/values to 'SW and HW'
+  db.exec(`
+    UPDATE users SET specialization = 'SW and HW' WHERE specialization = 'Both';
+    UPDATE sites SET supported_services = 'SW and HW' WHERE supported_services = 'Both';
+    UPDATE visits SET service_type = 'SW and HW' WHERE service_type = 'Both';
+    UPDATE tickets SET service_type = 'SW and HW' WHERE service_type = 'Both';
+    UPDATE config_options SET name = 'SW and HW', code = 'SW_AND_HW' WHERE name = 'Both';
+  `);
 
   const existingWeight = db.prepare("SELECT key FROM system_settings WHERE key = 'leaderboard_weights'").get();
   if (!existingWeight) {

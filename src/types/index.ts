@@ -1,5 +1,5 @@
 export type UserRole = 'admin' | 'manager' | 'engineer' | 'call_center';
-export type ServiceType = 'SW' | 'HW' | 'Both';
+export type ServiceType = 'SW' | 'HW' | 'SW and HW' | 'Both';
 export type VisitPriority = 'Low' | 'Medium' | 'High' | 'Critical';
 export type VisitStatus =
   | 'Draft'

@@ -101,7 +101,7 @@ export const INITIAL_CONFIG_CATEGORIES = [
     options: [
       { code: 'SW', name: 'SW', description: 'Software support, patching, and configuration' },
       { code: 'HW', name: 'HW', description: 'Hardware diagnostics, repair, and installation' },
-      { code: 'Both', name: 'Both', description: 'Combined Software + Hardware support', is_default: true },
+      { code: 'SW_AND_HW', name: 'SW and HW', description: 'Combined Software and Hardware support', is_default: true },
     ],
   },
   {
@@ -273,7 +273,7 @@ export const INITIAL_CONFIG_CATEGORIES = [
     options: [
       { code: 'SW', name: 'SW', description: 'Software-only specialist' },
       { code: 'HW', name: 'HW', description: 'Hardware-only specialist' },
-      { code: 'Both', name: 'Both', description: 'Cross-trained in Software + Hardware', is_default: true },
+      { code: 'SW_AND_HW', name: 'SW and HW', description: 'Cross-trained in Software and Hardware', is_default: true },
     ],
   },
   {
