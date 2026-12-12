@@ -30,6 +30,7 @@ export interface User {
   job_title?: string;
   department?: string;
   engineer_level?: string;
+  avatar_url?: string;
   role: UserRole;
   specialization: ServiceType;
   is_active: boolean | number;

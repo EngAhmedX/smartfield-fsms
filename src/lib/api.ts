@@ -53,6 +53,12 @@ export const api = {
   me: () => request<{ user: any }>('/auth/me'),
   getProfile: () => request<any>('/profile'),
   updateProfile: (data: any) => request<any>('/profile', { method: 'PATCH', body: JSON.stringify(data) }),
+  uploadProfileAvatar: (file: File) => {
+    const fd = new FormData();
+    fd.append('avatar', file);
+    return request<any>('/profile/avatar', { method: 'POST', body: fd });
+  },
+  deleteProfileAvatar: () => request<any>('/profile/avatar', { method: 'DELETE' }),
 
   getUsers: () => request<any[]>('/users'),
   createUser: (data: any) => request<any>('/users', { method: 'POST', body: JSON.stringify(data) }),

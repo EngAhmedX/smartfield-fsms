@@ -327,8 +327,23 @@ export const AdminPage: React.FC = () => {
               {users.map((u) => (
                 <tr key={u.id}>
                   <td className="px-4 py-3">
-                    <div className="font-medium">{u.full_name}</div>
-                    {u.job_title && <div className="text-[11px] text-slate-400">{u.job_title}</div>}
+                    <div className="flex items-center gap-2.5">
+                      {u.avatar_url ? (
+                        <img
+                          src={u.avatar_url}
+                          alt={u.full_name}
+                          className="w-8 h-8 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center font-semibold text-xs shrink-0">
+                          {u.full_name.split(' ').map((n) => n[0]).join('').slice(0, 2)}
+                        </div>
+                      )}
+                      <div>
+                        <div className="font-medium">{u.full_name}</div>
+                        {u.job_title && <div className="text-[11px] text-slate-400">{u.job_title}</div>}
+                      </div>
+                    </div>
                   </td>
                   <td className="px-4 py-3 text-xs text-slate-500">{u.email}</td>
                   <td className="px-4 py-3 text-xs">

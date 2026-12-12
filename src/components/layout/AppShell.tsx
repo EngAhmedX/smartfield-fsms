@@ -133,9 +133,17 @@ export const AppShell: React.FC<AppShellProps> = ({ activeTab, onSelectTab, chil
 
         <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center font-semibold text-sm shrink-0">
-              {user.full_name.split(' ').map((n) => n[0]).join('').slice(0, 2)}
-            </div>
+            {user.avatar_url ? (
+              <img
+                src={user.avatar_url}
+                alt={user.full_name}
+                className="w-9 h-9 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+              />
+            ) : (
+              <div className="w-9 h-9 rounded-full bg-blue-600 text-white flex items-center justify-center font-semibold text-sm shrink-0">
+                {user.full_name.split(' ').map((n) => n[0]).join('').slice(0, 2)}
+              </div>
+            )}
             <div className="min-w-0 flex-1">
               <div className="text-sm font-semibold truncate">{user.full_name}</div>
               <div className="mt-0.5"><RoleBadge role={user.role} /></div>

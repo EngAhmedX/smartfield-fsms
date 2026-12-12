@@ -4,7 +4,7 @@ import { api } from '../lib/api';
 import { RoleBadge, ServiceTypeBadge } from '../components/ui/Badges';
 import { DynamicSelect } from '../components/ui/DynamicSelect';
 import type { ServiceType } from '../types';
-import { User as UserIcon, Mail, Phone, MessageSquare, Briefcase, CheckCircle2, Lock, ExternalLink, Star } from 'lucide-react';
+import { User as UserIcon, Mail, Phone, MessageSquare, Briefcase, CheckCircle2, Lock, ExternalLink, Star, Camera, Trash2 } from 'lucide-react';
 
 export const ProfilePage: React.FC = () => {
   const { user, setUser, visits, refreshAll, showToast } = useAuth();
@@ -21,6 +21,38 @@ export const ProfilePage: React.FC = () => {
   );
   const [password, setPassword] = useState('');
   const [saving, setSaving] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingPhoto(true);
+    try {
+      const updated = await api.uploadProfileAvatar(file);
+      setUser(updated);
+      await refreshAll();
+      showToast('Profile photo updated');
+    } catch (err: any) {
+      showToast(err.message || 'Failed to upload photo', 'error');
+    } finally {
+      setUploadingPhoto(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleRemovePhoto = async () => {
+    setUploadingPhoto(true);
+    try {
+      const updated = await api.deleteProfileAvatar();
+      setUser(updated);
+      await refreshAll();
+      showToast('Profile photo removed', 'info');
+    } catch (err: any) {
+      showToast(err.message || 'Failed to remove photo', 'error');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
 
   const personalStats = useMemo(() => {
     const myVisits = visits.filter((v) => v.assigned_engineer_id === user.id);
@@ -75,8 +107,31 @@ export const ProfilePage: React.FC = () => {
       {/* Summary Banner */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-4">
-          <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center font-bold text-lg shadow-sm">
-            {user.full_name.split(' ').map((n) => n[0]).join('').slice(0, 2)}
+          <div className="relative group shrink-0">
+            {user.avatar_url ? (
+              <img
+                src={user.avatar_url}
+                alt={user.full_name}
+                className="w-16 h-16 rounded-2xl object-cover border border-slate-200 dark:border-slate-700 shadow-sm"
+              />
+            ) : (
+              <div className="w-16 h-16 rounded-2xl bg-blue-600 text-white flex items-center justify-center font-bold text-xl shadow-sm">
+                {user.full_name.split(' ').map((n) => n[0]).join('').slice(0, 2)}
+              </div>
+            )}
+            <label
+              className="absolute -bottom-1.5 -right-1.5 w-7 h-7 rounded-full bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 shadow flex items-center justify-center cursor-pointer hover:border-blue-600 transition"
+              title="Upload profile photo"
+            >
+              <Camera className="w-3.5 h-3.5 text-blue-600" />
+              <input
+                type="file"
+                accept="image/*"
+                disabled={uploadingPhoto}
+                onChange={handlePhotoUpload}
+                className="hidden"
+              />
+            </label>
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-2">
@@ -86,6 +141,22 @@ export const ProfilePage: React.FC = () => {
             </div>
             <div className="text-xs text-slate-500 mt-1">
               {jobTitle || 'Field Service Team Member'} &bull; {department || 'Field Operations'}
+            </div>
+            <div className="flex items-center gap-3 mt-1.5">
+              <label className="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer inline-flex items-center gap-1">
+                <Camera className="w-3 h-3" /> {uploadingPhoto ? 'Uploading...' : 'Upload Photo'}
+                <input type="file" accept="image/*" disabled={uploadingPhoto} onChange={handlePhotoUpload} className="hidden" />
+              </label>
+              {user.avatar_url && (
+                <button
+                  type="button"
+                  disabled={uploadingPhoto}
+                  onClick={handleRemovePhoto}
+                  className="text-[11px] font-medium text-rose-600 hover:underline cursor-pointer inline-flex items-center gap-1"
+                >
+                  <Trash2 className="w-3 h-3" /> Remove
+                </button>
+              )}
             </div>
           </div>
         </div>

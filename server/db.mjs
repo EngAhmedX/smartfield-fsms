@@ -43,6 +43,7 @@ export function initSchema() {
       department TEXT DEFAULT 'Field Operations',
       role TEXT NOT NULL CHECK(role IN ('admin','manager','engineer','call_center')),
       specialization TEXT DEFAULT 'SW and HW',
+      avatar_url TEXT DEFAULT '',
       is_active INTEGER NOT NULL DEFAULT 1,
       is_demo INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -476,6 +477,9 @@ export function initSchema() {
   }
   if (!userCols.includes('engineer_level')) {
     db.exec("ALTER TABLE users ADD COLUMN engineer_level TEXT DEFAULT 'Field Service Engineer';");
+  }
+  if (!userCols.includes('avatar_url')) {
+    db.exec("ALTER TABLE users ADD COLUMN avatar_url TEXT DEFAULT '';");
   }
 
   seedConfigMasterData();

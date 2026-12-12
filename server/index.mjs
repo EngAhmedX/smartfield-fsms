@@ -48,7 +48,7 @@ function requireAuth(req, res, next) {
   if (!token) return res.status(401).json({ error: 'Authentication required' });
   const payload = verifyToken(token);
   if (!payload) return res.status(401).json({ error: 'Invalid or expired token' });
-  const user = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, role, specialization, is_active FROM users WHERE id = ?').get(payload.sub);
+  const user = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, avatar_url, role, specialization, is_active FROM users WHERE id = ?').get(payload.sub);
   if (!user || !user.is_active) return res.status(401).json({ error: 'User inactive or not found' });
   req.user = { ...user, whatsapp_opt_in: Boolean(user.whatsapp_opt_in) };
   next();
@@ -239,8 +239,38 @@ app.get('/api/auth/me', requireAuth, (req, res) => {
 
 // ================= EMPLOYEE SELF-SERVICE PROFILE =================
 app.get('/api/profile', requireAuth, (req, res) => {
-  const row = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, role, specialization, is_active, created_at FROM users WHERE id = ?').get(req.user.id);
+  const row = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, avatar_url, role, specialization, is_active, created_at FROM users WHERE id = ?').get(req.user.id);
   res.json({ ...row, whatsapp_opt_in: Boolean(row.whatsapp_opt_in) });
+});
+
+app.post('/api/profile/avatar', requireAuth, upload.single('avatar'), (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'Profile photo file is required.' });
+  if (!req.file.mimetype.startsWith('image/')) {
+    if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+    return res.status(400).json({ error: 'Only image files (PNG, JPG, WebP, GIF) are allowed.' });
+  }
+  const existing = db.prepare('SELECT avatar_url FROM users WHERE id = ?').get(req.user.id);
+  if (existing?.avatar_url && existing.avatar_url.startsWith('/api/uploads/')) {
+    const oldFile = path.join(uploadsDir, path.basename(existing.avatar_url));
+    if (fs.existsSync(oldFile)) fs.unlinkSync(oldFile);
+  }
+  const avatarUrl = `/api/uploads/${req.file.filename}`;
+  db.prepare("UPDATE users SET avatar_url = ?, updated_at = datetime('now') WHERE id = ?").run(avatarUrl, req.user.id);
+  logAudit(req.user, 'PROFILE_AVATAR_UPDATED', 'user', req.user.id, { avatar_url: avatarUrl });
+  const updated = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, avatar_url, role, specialization, is_active, created_at FROM users WHERE id = ?').get(req.user.id);
+  res.json({ ...updated, whatsapp_opt_in: Boolean(updated.whatsapp_opt_in) });
+});
+
+app.delete('/api/profile/avatar', requireAuth, (req, res) => {
+  const existing = db.prepare('SELECT avatar_url FROM users WHERE id = ?').get(req.user.id);
+  if (existing?.avatar_url && existing.avatar_url.startsWith('/api/uploads/')) {
+    const oldFile = path.join(uploadsDir, path.basename(existing.avatar_url));
+    if (fs.existsSync(oldFile)) fs.unlinkSync(oldFile);
+  }
+  db.prepare("UPDATE users SET avatar_url = '', updated_at = datetime('now') WHERE id = ?").run(req.user.id);
+  logAudit(req.user, 'PROFILE_AVATAR_REMOVED', 'user', req.user.id, {});
+  const updated = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, avatar_url, role, specialization, is_active, created_at FROM users WHERE id = ?').get(req.user.id);
+  res.json({ ...updated, whatsapp_opt_in: Boolean(updated.whatsapp_opt_in) });
 });
 
 app.patch('/api/profile', requireAuth, (req, res) => {
@@ -290,13 +320,13 @@ app.patch('/api/profile', requireAuth, (req, res) => {
   );
 
   logAudit(req.user, 'PROFILE_UPDATED', 'user', req.user.id, { email: nextEmail, phone: nextPhone, whatsapp_opt_in: Boolean(nextOptIn) });
-  const updated = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, role, specialization, is_active, created_at FROM users WHERE id = ?').get(req.user.id);
+  const updated = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, avatar_url, role, specialization, is_active, created_at FROM users WHERE id = ?').get(req.user.id);
   res.json({ ...updated, whatsapp_opt_in: Boolean(updated.whatsapp_opt_in) });
 });
 
 // ================= USERS =================
 app.get('/api/users', requireAuth, (_req, res) => {
-  const rows = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, role, specialization, is_active, is_demo, created_at FROM users ORDER BY full_name').all();
+  const rows = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, avatar_url, role, specialization, is_active, is_demo, created_at FROM users ORDER BY full_name').all();
   res.json(rows.map((u) => ({ ...u, whatsapp_opt_in: Boolean(u.whatsapp_opt_in) })));
 });
 
@@ -327,7 +357,7 @@ app.post('/api/users', requireAuth, requireRole('admin'), (req, res) => {
     role, specialization || 'SW and HW'
   );
   logAudit(req.user, 'USER_CREATED', 'user', id, { full_name, role, phone: normalizedPhone });
-  const created = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, role, specialization, is_active, is_demo, created_at FROM users WHERE id = ?').get(id);
+  const created = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, avatar_url, role, specialization, is_active, is_demo, created_at FROM users WHERE id = ?').get(id);
   res.status(201).json({ ...created, whatsapp_opt_in: Boolean(created.whatsapp_opt_in) });
 });
 
@@ -376,7 +406,7 @@ app.patch('/api/users/:id', requireAuth, requireRole('admin'), (req, res) => {
     id
   );
   logAudit(req.user, 'USER_UPDATED', 'user', id, { full_name, email: nextEmail, phone: nextPhone, role, is_active });
-  const updated = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, role, specialization, is_active, is_demo, created_at FROM users WHERE id = ?').get(id);
+  const updated = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, avatar_url, role, specialization, is_active, is_demo, created_at FROM users WHERE id = ?').get(id);
   res.json({ ...updated, whatsapp_opt_in: Boolean(updated.whatsapp_opt_in) });
 });
 
