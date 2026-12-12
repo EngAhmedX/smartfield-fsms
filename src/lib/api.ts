@@ -1,0 +1,154 @@
+import { createClient } from '@supabase/supabase-js';
+
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+
+export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+
+export const supabase = isSupabaseConfigured
+  ? createClient(supabaseUrl!, supabaseAnonKey!)
+  : null;
+
+const API_BASE = '/api';
+
+export function getToken(): string | null {
+  return sessionStorage.getItem('fsms_token');
+}
+
+export function setToken(token: string | null) {
+  if (token) sessionStorage.setItem('fsms_token', token);
+  else sessionStorage.removeItem('fsms_token');
+}
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const token = getToken();
+  const headers: Record<string, string> = {
+    ...(options.headers as Record<string, string>),
+  };
+  if (!(options.body instanceof FormData)) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers,
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(err.error || `Request failed (${res.status})`);
+  }
+  return res.json();
+}
+
+export const api = {
+  login: (email: string, password: string) =>
+    request<{ token: string; user: any }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    }),
+  me: () => request<{ user: any }>('/auth/me'),
+  getProfile: () => request<any>('/profile'),
+  updateProfile: (data: any) => request<any>('/profile', { method: 'PATCH', body: JSON.stringify(data) }),
+
+  getUsers: () => request<any[]>('/users'),
+  createUser: (data: any) => request<any>('/users', { method: 'POST', body: JSON.stringify(data) }),
+  updateUser: (id: string, data: any) => request<any>(`/users/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+
+  getClients: () => request<any[]>('/clients'),
+  createClient: (data: any) => request<any>('/clients', { method: 'POST', body: JSON.stringify(data) }),
+  updateClient: (id: string, data: any) => request<any>(`/clients/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  createSite: (data: any) => request<any>('/sites', { method: 'POST', body: JSON.stringify(data) }),
+  updateSite: (id: string, data: any) => request<any>(`/sites/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+
+  getVisits: () => request<any[]>('/visits'),
+  createVisit: (data: any) => request<any>('/visits', { method: 'POST', body: JSON.stringify(data) }),
+  updateVisit: (id: string, data: any) => request<any>(`/visits/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  checkInVisit: (id: string, coords?: { lat: number; lng: number }) =>
+    request<any>(`/visits/${id}/check-in`, { method: 'POST', body: JSON.stringify(coords || {}) }),
+  checkOutVisit: (id: string, payload: { lat?: number; lng?: number; complete?: boolean }) =>
+    request<any>(`/visits/${id}/check-out`, { method: 'POST', body: JSON.stringify(payload) }),
+  submitReport: (id: string, data: any) =>
+    request<any>(`/visits/${id}/report`, { method: 'POST', body: JSON.stringify(data) }),
+  approveVisit: (id: string) => request<any>(`/visits/${id}/approve`, { method: 'POST' }),
+
+  uploadAttachments: (visitId: string, files: FileList | File[]) => {
+    const fd = new FormData();
+    Array.from(files).forEach((f) => fd.append('files', f));
+    return request<any[]>(`/visits/${visitId}/attachments`, { method: 'POST', body: fd });
+  },
+  deleteAttachment: (attId: string) => request<{ ok: boolean }>(`/attachments/${attId}`, { method: 'DELETE' }),
+
+  getNotifications: () => request<any[]>('/notifications'),
+  markNotificationRead: (id: string) => request<{ ok: boolean }>(`/notifications/${id}/read`, { method: 'PATCH' }),
+  markAllNotificationsRead: () => request<{ ok: boolean }>('/notifications/read-all', { method: 'POST' }),
+
+  getAuditLogs: () => request<any[]>('/audit-logs'),
+  getBrand: () => request<any>('/brand'),
+  updateBrand: (data: any) => request<any>('/brand', { method: 'PUT', body: JSON.stringify(data) }),
+  uploadBrandLogo: (file: File) => {
+    const fd = new FormData();
+    fd.append('logo', file);
+    return request<any>('/brand/logo', { method: 'POST', body: fd });
+  },
+  getSettings: () => request<any>('/settings'),
+  updateSetting: (key: string, value: any) => request<any>(`/settings/${key}`, { method: 'PUT', body: JSON.stringify(value) }),
+  getConfigCategories: () => request<any[]>('/config/categories'),
+  createConfigCategory: (data: { name: string; code: string; group_name: string; description?: string }) =>
+    request<any>('/config/categories', { method: 'POST', body: JSON.stringify(data) }),
+  updateConfigCategory: (id: string, data: any) =>
+    request<any>(`/config/categories/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  createConfigOption: (categoryId: string, data: any) =>
+    request<any>(`/config/categories/${categoryId}/options`, { method: 'POST', body: JSON.stringify(data) }),
+  updateConfigOption: (optionId: string, data: any) =>
+    request<any>(`/config/options/${optionId}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  reorderConfigOptions: (categoryId: string, option_ids: string[]) =>
+    request<any>(`/config/categories/${categoryId}/reorder`, { method: 'POST', body: JSON.stringify({ option_ids }) }),
+  getWhatsAppLogs: () => request<any[]>('/whatsapp/logs'),
+  sendTestWhatsApp: (phone: string, recipient_name?: string) =>
+    request<any>('/whatsapp/test', { method: 'POST', body: JSON.stringify({ phone, recipient_name }) }),
+  resendWhatsAppLog: (id: string) => request<any>(`/whatsapp/logs/${id}/resend`, { method: 'POST' }),
+
+  getTickets: () => request<any[]>('/tickets'),
+  createTicket: (data: any) => request<any>('/tickets', { method: 'POST', body: JSON.stringify(data) }),
+  updateTicket: (id: string, data: any) => request<any>(`/tickets/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  uploadTicketAttachments: (ticketId: string, files: FileList | File[]) => {
+    const fd = new FormData();
+    Array.from(files).forEach((f) => fd.append('files', f));
+    return request<any[]>(`/tickets/${ticketId}/attachments`, { method: 'POST', body: fd });
+  },
+  getScheduleAvailability: (params: {
+    date: string;
+    start_time: string;
+    end_time: string;
+    site_id?: string;
+    service_type?: string;
+    exclude_visit_id?: string;
+  }) => {
+    const q = new URLSearchParams();
+    q.set('date', params.date);
+    q.set('start_time', params.start_time);
+    q.set('end_time', params.end_time);
+    if (params.site_id) q.set('site_id', params.site_id);
+    if (params.service_type) q.set('service_type', params.service_type);
+    if (params.exclude_visit_id) q.set('exclude_visit_id', params.exclude_visit_id);
+    return request<any>(`/schedule/availability?${q.toString()}`);
+  },
+  assignTicket: (
+    ticketId: string,
+    payload: {
+      engineer_id: string;
+      visit_date: string;
+      start_time: string;
+      end_time: string;
+      override_conflict?: boolean;
+      override_reason?: string;
+      notes?: string;
+    }
+  ) => request<any>(`/tickets/${ticketId}/assign`, { method: 'POST', body: JSON.stringify(payload) }),
+
+  clearDemoData: () => request<{ ok: boolean }>('/admin/clear-demo', { method: 'POST' }),
+};

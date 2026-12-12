@@ -1,0 +1,54 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --brand-primary: #0F94A4;
+  --brand-secondary: #0E2430;
+  --brand-accent: #EC5A29;
+}
+
+@layer base {
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  }
+}
+
+/* Dynamic 3S / Brand theme bindings */
+.bg-blue-600 {
+  background-color: var(--brand-primary) !important;
+}
+.hover\:bg-blue-700:hover {
+  background-color: color-mix(in srgb, var(--brand-primary) 84%, #000000) !important;
+}
+.text-blue-600 {
+  color: var(--brand-primary) !important;
+}
+.border-blue-600 {
+  border-color: var(--brand-primary) !important;
+}
+.bg-blue-50 {
+  background-color: color-mix(in srgb, var(--brand-primary) 10%, #ffffff) !important;
+}
+.text-blue-700 {
+  color: color-mix(in srgb, var(--brand-primary) 90%, #000000) !important;
+}
+.focus\:ring-blue-500:focus {
+  --tw-ring-color: var(--brand-primary) !important;
+}
+
+/* Custom sleek scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.4);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.6);
+}

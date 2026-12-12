@@ -1,0 +1,1468 @@
+import express from 'express';
+import cors from 'cors';
+import multer from 'multer';
+import crypto from 'node:crypto';
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { db, initSchema, seedDemoData, seedTicketDemoData, hashPassword, verifyPassword, uploadsDir } from './db.mjs';
+import { dispatchWhatsAppEvent, sendTestWhatsAppMessage, resendWhatsAppLog, normalizeE164, isValidE164 } from './whatsapp.mjs';
+import { computeEngineerAvailability, addHoursToTime } from './scheduler.mjs';
+
+initSchema();
+seedDemoData();
+seedTicketDemoData();
+
+const app = express();
+const PORT = Number(process.env.PORT || 4000);
+const JWT_SECRET = process.env.JWT_SECRET || 'fsms-dev-secret-change-in-production';
+
+app.use(cors());
+app.use(express.json({ limit: '10mb' }));
+
+// JWT helpers using Node crypto
+function signToken(payload) {
+  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const body = Buffer.from(JSON.stringify({ ...payload, exp: Date.now() + 7 * 24 * 3600 * 1000 })).toString('base64url');
+  const sig = crypto.createHmac('sha256', JWT_SECRET).update(`${header}.${body}`).digest('base64url');
+  return `${header}.${body}.${sig}`;
+}
+
+function verifyToken(token) {
+  try {
+    const [header, body, sig] = token.split('.');
+    if (!header || !body || !sig) return null;
+    const expected = crypto.createHmac('sha256', JWT_SECRET).update(`${header}.${body}`).digest('base64url');
+    if (sig !== expected) return null;
+    const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    if (parsed.exp && parsed.exp < Date.now()) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function requireAuth(req, res, next) {
+  const auth = req.headers.authorization || '';
+  const token = auth.startsWith('Bearer ') ? auth.slice(7) : null;
+  if (!token) return res.status(401).json({ error: 'Authentication required' });
+  const payload = verifyToken(token);
+  if (!payload) return res.status(401).json({ error: 'Invalid or expired token' });
+  const user = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, role, specialization, is_active FROM users WHERE id = ?').get(payload.sub);
+  if (!user || !user.is_active) return res.status(401).json({ error: 'User inactive or not found' });
+  req.user = { ...user, whatsapp_opt_in: Boolean(user.whatsapp_opt_in) };
+  next();
+}
+
+function requireRole(...roles) {
+  return (req, res, next) => {
+    if (!req.user || !roles.includes(req.user.role)) {
+      return res.status(403).json({ error: 'Insufficient permissions for this action' });
+    }
+    next();
+  };
+}
+
+function logAudit(actor, action, entityType, entityId, details = {}) {
+  db.prepare(`
+    INSERT INTO audit_logs (id, actor_id, actor_name, actor_role, action, entity_type, entity_id, details)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    `aud-${crypto.randomUUID().slice(0, 8)}`,
+    actor?.id || null,
+    actor?.full_name || 'System',
+    actor?.role || 'system',
+    action,
+    entityType,
+    entityId,
+    JSON.stringify(details)
+  );
+}
+
+function notifyUsers(userIds, visitId, type, title, message) {
+  const stmt = db.prepare(`
+    INSERT INTO notifications (id, user_id, visit_id, type, title, message, is_read)
+    VALUES (?, ?, ?, ?, ?, ?, 0)
+  `);
+  const unique = [...new Set(userIds.filter(Boolean))];
+  for (const uid of unique) {
+    stmt.run(`ntf-${crypto.randomUUID().slice(0, 8)}`, uid, visitId || null, type, title, message);
+  }
+}
+
+function getManagersAndAdmins() {
+  return db.prepare("SELECT id FROM users WHERE role IN ('admin', 'manager') AND is_active = 1").all().map((u) => u.id);
+}
+
+function getCallCenterUsers() {
+  return db.prepare("SELECT id FROM users WHERE role = 'call_center' AND is_active = 1").all().map((u) => u.id);
+}
+
+function nextReferenceNumber(tableName, prefix, startAt = 1001) {
+  const year = new Date().getFullYear();
+  const likePattern = `${prefix}-${year}-%`;
+  const rows = db.prepare(`SELECT reference_number FROM ${tableName} WHERE reference_number LIKE ?`).all(likePattern);
+  let maxSeq = startAt - 1;
+  for (const r of rows) {
+    const parts = String(r.reference_number).split('-');
+    const num = Number(parts[parts.length - 1]);
+    if (!Number.isNaN(num) && num > maxSeq) maxSeq = num;
+  }
+  let seq = maxSeq + 1;
+  while (db.prepare(`SELECT 1 FROM ${tableName} WHERE reference_number = ?`).get(`${prefix}-${year}-${String(seq).padStart(4, '0')}`)) {
+    seq += 1;
+  }
+  return `${prefix}-${year}-${String(seq).padStart(4, '0')}`;
+}
+
+function syncLinkedTicketFromVisit(visitId, nextVisitStatus) {
+  const ticket = db.prepare('SELECT * FROM tickets WHERE linked_visit_id = ?').get(visitId);
+  if (!ticket) return;
+
+  const statusMap = {
+    Scheduled: 'Scheduled',
+    Assigned: 'Assigned',
+    'On the Way': 'On the Way',
+    'In Progress': 'In Progress',
+    Completed: 'Resolved',
+    Pending: 'Pending',
+    Cancelled: 'Cancelled',
+  };
+  const nextTicketStatus = statusMap[nextVisitStatus];
+  if (!nextTicketStatus || nextTicketStatus === ticket.status) return;
+
+  db.prepare("UPDATE tickets SET status = ?, updated_at = datetime('now') WHERE id = ?").run(nextTicketStatus, ticket.id);
+
+  if (nextTicketStatus === 'Resolved' || nextTicketStatus === 'Pending') {
+    const ccUsers = [...new Set([ticket.created_by, ...getCallCenterUsers()].filter(Boolean))];
+    notifyUsers(
+      ccUsers,
+      visitId,
+      nextTicketStatus === 'Resolved' ? 'ticket_resolved' : 'ticket_pending',
+      `Ticket ${nextTicketStatus}: ${ticket.reference_number}`,
+      `${ticket.reference_number} is now ${nextTicketStatus} following field visit update.`
+    );
+  }
+}
+
+// Multer setup for attachments
+const storage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, uploadsDir),
+  filename: (_req, file, cb) => {
+    const safeName = file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_');
+    cb(null, `${Date.now()}-${crypto.randomBytes(4).toString('hex')}-${safeName}`);
+  },
+});
+const upload = multer({
+  storage,
+  limits: { fileSize: 15 * 1024 * 1024 },
+});
+
+app.use('/api/uploads', express.static(uploadsDir));
+
+// Health check
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, mode: 'local-sqlite', timestamp: new Date().toISOString() });
+});
+
+// ================= BRANDING & THEME (Public read for Login Page) =================
+const DEFAULT_BRAND = {
+  company_name: 'Smart Scientific Solutions 3S',
+  platform_name: 'SmartField',
+  tagline: 'Smart Scientific Solutions (3S) • Field Service Operations',
+  logo_url: '/3s-logo.jpg',
+  primary_color: '#0F94A4',
+  secondary_color: '#0E2430',
+  accent_color: '#EC5A29',
+};
+
+app.get('/api/brand', (_req, res) => {
+  const row = db.prepare("SELECT value FROM system_settings WHERE key = 'brand_config'").get();
+  res.json(row ? { ...DEFAULT_BRAND, ...JSON.parse(row.value) } : DEFAULT_BRAND);
+});
+
+app.put('/api/brand', requireAuth, requireRole('admin'), (req, res) => {
+  const existingRow = db.prepare("SELECT value FROM system_settings WHERE key = 'brand_config'").get();
+  const current = existingRow ? { ...DEFAULT_BRAND, ...JSON.parse(existingRow.value) } : DEFAULT_BRAND;
+  const next = {
+    ...current,
+    company_name: req.body?.company_name?.trim() || current.company_name,
+    platform_name: req.body?.platform_name?.trim() || current.platform_name,
+    tagline: req.body?.tagline?.trim() ?? current.tagline,
+    logo_url: req.body?.logo_url !== undefined ? req.body.logo_url : current.logo_url,
+    primary_color: req.body?.primary_color || current.primary_color,
+    secondary_color: req.body?.secondary_color || current.secondary_color,
+    accent_color: req.body?.accent_color || current.accent_color,
+  };
+  db.prepare(`
+    INSERT INTO system_settings (key, value, updated_by, updated_at)
+    VALUES ('brand_config', ?, ?, datetime('now'))
+    ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_by=excluded.updated_by, updated_at=datetime('now')
+  `).run(JSON.stringify(next), req.user.id);
+  logAudit(req.user, 'BRAND_UPDATED', 'settings', 'brand_config', next);
+  res.json(next);
+});
+
+app.post('/api/brand/logo', requireAuth, requireRole('admin'), upload.single('logo'), (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'Logo file is required' });
+  const logoUrl = `/api/uploads/${req.file.filename}`;
+  const existingRow = db.prepare("SELECT value FROM system_settings WHERE key = 'brand_config'").get();
+  const current = existingRow ? { ...DEFAULT_BRAND, ...JSON.parse(existingRow.value) } : DEFAULT_BRAND;
+  const next = { ...current, logo_url: logoUrl };
+  db.prepare(`
+    INSERT INTO system_settings (key, value, updated_by, updated_at)
+    VALUES ('brand_config', ?, ?, datetime('now'))
+    ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_by=excluded.updated_by, updated_at=datetime('now')
+  `).run(JSON.stringify(next), req.user.id);
+  logAudit(req.user, 'BRAND_LOGO_UPLOADED', 'settings', 'brand_config', { logo_url: logoUrl });
+  res.json(next);
+});
+
+// ================= AUTH =================
+app.post('/api/auth/login', (req, res) => {
+  const { email, password } = req.body || {};
+  if (!email || !password) return res.status(400).json({ error: 'Email and password are required' });
+  const user = db.prepare('SELECT * FROM users WHERE LOWER(email) = LOWER(?)').get(email.trim());
+  if (!user || !verifyPassword(password, user.password_hash)) {
+    return res.status(401).json({ error: 'Invalid email or password' });
+  }
+  if (!user.is_active) return res.status(403).json({ error: 'Account is disabled' });
+  const token = signToken({ sub: user.id, role: user.role });
+  logAudit(user, 'USER_LOGIN', 'user', user.id, { email: user.email });
+  const { password_hash: _, ...safeUser } = user;
+  res.json({ token, user: { ...safeUser, whatsapp_opt_in: Boolean(safeUser.whatsapp_opt_in) } });
+});
+
+app.get('/api/auth/me', requireAuth, (req, res) => {
+  res.json({ user: req.user });
+});
+
+// ================= EMPLOYEE SELF-SERVICE PROFILE =================
+app.get('/api/profile', requireAuth, (req, res) => {
+  const row = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, role, specialization, is_active, created_at FROM users WHERE id = ?').get(req.user.id);
+  res.json({ ...row, whatsapp_opt_in: Boolean(row.whatsapp_opt_in) });
+});
+
+app.patch('/api/profile', requireAuth, (req, res) => {
+  const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+  if (!existing) return res.status(404).json({ error: 'Profile not found' });
+
+  const { full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, specialization, password } = req.body || {};
+  const nextEmail = (email ?? existing.email).trim();
+  if (!nextEmail) return res.status(400).json({ error: 'Email is required' });
+
+  const emailOwner = db.prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id <> ?').get(nextEmail, req.user.id);
+  if (emailOwner) return res.status(409).json({ error: 'Email is already in use by another employee' });
+
+  let nextPhone = existing.phone || '';
+  if (phone !== undefined) {
+    const trimmed = String(phone).trim();
+    if (trimmed) {
+      const normalized = normalizeE164(trimmed);
+      if (!isValidE164(normalized)) {
+        return res.status(400).json({ error: 'Phone number must be valid international E.164 format (e.g. +15550201 or +201012345678).' });
+      }
+      nextPhone = normalized;
+    } else {
+      nextPhone = '';
+    }
+  }
+
+  const nextOptIn = typeof whatsapp_opt_in === 'boolean' ? (whatsapp_opt_in ? 1 : 0) : existing.whatsapp_opt_in;
+  const newHash = password && String(password).trim() ? hashPassword(String(password).trim()) : existing.password_hash;
+
+  db.prepare(`
+    UPDATE users SET
+      full_name = ?, email = ?, phone = ?, whatsapp_opt_in = ?, job_title = ?, department = ?,
+      engineer_level = ?, specialization = ?, password_hash = ?, updated_at = datetime('now')
+    WHERE id = ?
+  `).run(
+    (full_name ?? existing.full_name).trim(),
+    nextEmail,
+    nextPhone,
+    nextOptIn,
+    job_title !== undefined ? String(job_title).trim() : (existing.job_title || ''),
+    department !== undefined ? String(department).trim() : (existing.department || 'Field Operations'),
+    engineer_level !== undefined ? String(engineer_level).trim() : (existing.engineer_level || 'Field Service Engineer'),
+    specialization ?? existing.specialization,
+    newHash,
+    req.user.id
+  );
+
+  logAudit(req.user, 'PROFILE_UPDATED', 'user', req.user.id, { email: nextEmail, phone: nextPhone, whatsapp_opt_in: Boolean(nextOptIn) });
+  const updated = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, role, specialization, is_active, created_at FROM users WHERE id = ?').get(req.user.id);
+  res.json({ ...updated, whatsapp_opt_in: Boolean(updated.whatsapp_opt_in) });
+});
+
+// ================= USERS =================
+app.get('/api/users', requireAuth, (_req, res) => {
+  const rows = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, role, specialization, is_active, is_demo, created_at FROM users ORDER BY full_name').all();
+  res.json(rows.map((u) => ({ ...u, whatsapp_opt_in: Boolean(u.whatsapp_opt_in) })));
+});
+
+app.post('/api/users', requireAuth, requireRole('admin'), (req, res) => {
+  const { full_name, email, password, phone, whatsapp_opt_in, job_title, department, engineer_level, role, specialization } = req.body || {};
+  if (!full_name || !email || !password || !role) {
+    return res.status(400).json({ error: 'full_name, email, password, and role are required' });
+  }
+  const existing = db.prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?)').get(email.trim());
+  if (existing) return res.status(409).json({ error: 'Email already exists' });
+
+  let normalizedPhone = '';
+  if (phone && String(phone).trim()) {
+    normalizedPhone = normalizeE164(String(phone).trim());
+    if (!isValidE164(normalizedPhone)) {
+      return res.status(400).json({ error: 'Phone number must be valid E.164 format (e.g. +15550201).' });
+    }
+  }
+
+  const id = `u-${crypto.randomUUID().slice(0, 8)}`;
+  db.prepare(`
+    INSERT INTO users (id, full_name, email, password_hash, phone, whatsapp_opt_in, job_title, department, engineer_level, role, specialization, is_active, is_demo)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0)
+  `).run(
+    id, full_name.trim(), email.trim(), hashPassword(password),
+    normalizedPhone, whatsapp_opt_in === false ? 0 : 1,
+    job_title || '', department || 'Field Operations', engineer_level || 'Field Service Engineer',
+    role, specialization || 'Both'
+  );
+  logAudit(req.user, 'USER_CREATED', 'user', id, { full_name, role, phone: normalizedPhone });
+  const created = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, role, specialization, is_active, is_demo, created_at FROM users WHERE id = ?').get(id);
+  res.status(201).json({ ...created, whatsapp_opt_in: Boolean(created.whatsapp_opt_in) });
+});
+
+app.patch('/api/users/:id', requireAuth, requireRole('admin'), (req, res) => {
+  const { id } = req.params;
+  const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'User not found' });
+  const { full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, role, specialization, is_active, password } = req.body || {};
+
+  const nextEmail = (email ?? existing.email).trim();
+  const emailOwner = db.prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id <> ?').get(nextEmail, id);
+  if (emailOwner) return res.status(409).json({ error: 'Email already in use by another user' });
+
+  let nextPhone = existing.phone || '';
+  if (phone !== undefined) {
+    const trimmed = String(phone).trim();
+    if (trimmed) {
+      const normalized = normalizeE164(trimmed);
+      if (!isValidE164(normalized)) {
+        return res.status(400).json({ error: 'Phone number must be valid E.164 format (e.g. +15550201).' });
+      }
+      nextPhone = normalized;
+    } else {
+      nextPhone = '';
+    }
+  }
+
+  const newHash = password ? hashPassword(password) : existing.password_hash;
+  db.prepare(`
+    UPDATE users SET
+      full_name = ?, email = ?, phone = ?, whatsapp_opt_in = ?, job_title = ?, department = ?, engineer_level = ?,
+      role = ?, specialization = ?, is_active = ?, password_hash = ?, updated_at = datetime('now')
+    WHERE id = ?
+  `).run(
+    full_name ?? existing.full_name,
+    nextEmail,
+    nextPhone,
+    typeof whatsapp_opt_in === 'boolean' ? (whatsapp_opt_in ? 1 : 0) : existing.whatsapp_opt_in,
+    job_title !== undefined ? job_title : (existing.job_title || ''),
+    department !== undefined ? department : (existing.department || 'Field Operations'),
+    engineer_level !== undefined ? engineer_level : (existing.engineer_level || 'Field Service Engineer'),
+    role ?? existing.role,
+    specialization ?? existing.specialization,
+    typeof is_active === 'boolean' ? (is_active ? 1 : 0) : existing.is_active,
+    newHash,
+    id
+  );
+  logAudit(req.user, 'USER_UPDATED', 'user', id, { full_name, email: nextEmail, phone: nextPhone, role, is_active });
+  const updated = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, role, specialization, is_active, is_demo, created_at FROM users WHERE id = ?').get(id);
+  res.json({ ...updated, whatsapp_opt_in: Boolean(updated.whatsapp_opt_in) });
+});
+
+// ================= CLIENTS & SITES =================
+app.get('/api/clients', requireAuth, (_req, res) => {
+  const clients = db.prepare('SELECT * FROM clients ORDER BY name').all();
+  const sites = db.prepare('SELECT * FROM sites ORDER BY name').all().map((s) => ({
+    ...s,
+    installed_software: JSON.parse(s.installed_software || '[]'),
+    installed_hardware: JSON.parse(s.installed_hardware || '[]'),
+  }));
+  const visitCounts = db.prepare('SELECT client_id, COUNT(*) as count FROM visits GROUP BY client_id').all();
+  const countMap = Object.fromEntries(visitCounts.map((v) => [v.client_id, v.count]));
+  res.json(clients.map((c) => ({
+    ...c,
+    sites: sites.filter((s) => s.client_id === c.id),
+    visit_count: countMap[c.id] || 0,
+  })));
+});
+
+app.post('/api/clients', requireAuth, requireRole('admin', 'manager'), (req, res) => {
+  const { name, industry, contact_person, phone, email, address, account_status } = req.body || {};
+  if (!name || !industry || !contact_person || !phone || !email || !address) {
+    return res.status(400).json({ error: 'All client fields are required' });
+  }
+  const id = `c-${crypto.randomUUID().slice(0, 8)}`;
+  db.prepare(`
+    INSERT INTO clients (id, name, industry, contact_person, phone, email, address, account_status, is_demo)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
+  `).run(id, name, industry, contact_person, phone, email, address, account_status || 'Active');
+  logAudit(req.user, 'CLIENT_CREATED', 'client', id, { name });
+  res.status(201).json(db.prepare('SELECT * FROM clients WHERE id = ?').get(id));
+});
+
+app.patch('/api/clients/:id', requireAuth, requireRole('admin', 'manager'), (req, res) => {
+  const { id } = req.params;
+  const existing = db.prepare('SELECT * FROM clients WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Client not found' });
+  const { name, industry, contact_person, phone, email, address, account_status } = req.body || {};
+  db.prepare(`
+    UPDATE clients SET name=?, industry=?, contact_person=?, phone=?, email=?, address=?, account_status=?, updated_at=datetime('now')
+    WHERE id=?
+  `).run(
+    name ?? existing.name,
+    industry ?? existing.industry,
+    contact_person ?? existing.contact_person,
+    phone ?? existing.phone,
+    email ?? existing.email,
+    address ?? existing.address,
+    account_status ?? existing.account_status,
+    id
+  );
+  logAudit(req.user, 'CLIENT_UPDATED', 'client', id, { name });
+  res.json(db.prepare('SELECT * FROM clients WHERE id = ?').get(id));
+});
+
+app.post('/api/sites', requireAuth, requireRole('admin', 'manager'), (req, res) => {
+  const { client_id, name, address, gps_lat, gps_lng, contact_person, contact_phone, supported_services, site_type, site_category, installed_software, installed_hardware, notes } = req.body || {};
+  if (!client_id || !name || !address || !contact_person || !contact_phone || !supported_services) {
+    return res.status(400).json({ error: 'Missing required site fields' });
+  }
+  const id = `s-${crypto.randomUUID().slice(0, 8)}`;
+  db.prepare(`
+    INSERT INTO sites (id, client_id, name, address, gps_lat, gps_lng, contact_person, contact_phone, supported_services, site_type, site_category, installed_software, installed_hardware, notes, is_demo)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+  `).run(
+    id, client_id, name, address,
+    gps_lat ?? null, gps_lng ?? null,
+    contact_person, contact_phone, supported_services,
+    site_type || 'Branch Office', site_category || 'Tier 1 — Mission Critical',
+    JSON.stringify(installed_software || []),
+    JSON.stringify(installed_hardware || []),
+    notes || ''
+  );
+  logAudit(req.user, 'SITE_CREATED', 'site', id, { name, client_id });
+  const created = db.prepare('SELECT * FROM sites WHERE id = ?').get(id);
+  res.status(201).json({
+    ...created,
+    installed_software: JSON.parse(created.installed_software),
+    installed_hardware: JSON.parse(created.installed_hardware),
+  });
+});
+
+app.patch('/api/sites/:id', requireAuth, requireRole('admin', 'manager'), (req, res) => {
+  const { id } = req.params;
+  const existing = db.prepare('SELECT * FROM sites WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Site not found' });
+  const { name, address, gps_lat, gps_lng, contact_person, contact_phone, supported_services, installed_software, installed_hardware, notes } = req.body || {};
+  db.prepare(`
+    UPDATE sites SET name=?, address=?, gps_lat=?, gps_lng=?, contact_person=?, contact_phone=?, supported_services=?, installed_software=?, installed_hardware=?, notes=?, updated_at=datetime('now')
+    WHERE id=?
+  `).run(
+    name ?? existing.name,
+    address ?? existing.address,
+    gps_lat !== undefined ? gps_lat : existing.gps_lat,
+    gps_lng !== undefined ? gps_lng : existing.gps_lng,
+    contact_person ?? existing.contact_person,
+    contact_phone ?? existing.contact_phone,
+    supported_services ?? existing.supported_services,
+    installed_software ? JSON.stringify(installed_software) : existing.installed_software,
+    installed_hardware ? JSON.stringify(installed_hardware) : existing.installed_hardware,
+    notes ?? existing.notes,
+    id
+  );
+  logAudit(req.user, 'SITE_UPDATED', 'site', id, { name });
+  const updated = db.prepare('SELECT * FROM sites WHERE id = ?').get(id);
+  res.json({
+    ...updated,
+    installed_software: JSON.parse(updated.installed_software),
+    installed_hardware: JSON.parse(updated.installed_hardware),
+  });
+});
+
+// ================= VISITS =================
+function hydrateVisits(rows) {
+  const reports = db.prepare('SELECT * FROM visit_reports').all();
+  const reportMap = Object.fromEntries(reports.map((r) => [r.visit_id, r]));
+  const attachments = db.prepare('SELECT * FROM visit_attachments ORDER BY created_at DESC').all();
+  const attMap = {};
+  for (const a of attachments) {
+    if (!attMap[a.visit_id]) attMap[a.visit_id] = [];
+    attMap[a.visit_id].push(a);
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  return rows.map((v) => ({
+    ...v,
+    manager_approved: Boolean(v.manager_approved),
+    is_demo: Boolean(v.is_demo),
+    is_overdue: v.visit_date < today && !['Completed', 'Cancelled'].includes(v.status),
+    report: reportMap[v.id] || null,
+    attachments: attMap[v.id] || [],
+  }));
+}
+
+app.get('/api/visits', requireAuth, (req, res) => {
+  let query = `
+    SELECT v.*,
+      c.name as client_name,
+      s.name as site_name, s.address as site_address, s.contact_person, s.contact_phone,
+      u.full_name as engineer_name, u.specialization as engineer_specialization
+    FROM visits v
+    JOIN clients c ON v.client_id = c.id
+    JOIN sites s ON v.site_id = s.id
+    JOIN users u ON v.assigned_engineer_id = u.id
+  `;
+  const params = [];
+  if (req.user.role === 'engineer') {
+    query += ' WHERE v.assigned_engineer_id = ?';
+    params.push(req.user.id);
+  }
+  query += ' ORDER BY v.visit_date DESC, v.scheduled_start_time ASC';
+  const rows = db.prepare(query).all(...params);
+  res.json(hydrateVisits(rows));
+});
+
+app.post('/api/visits', requireAuth, requireRole('admin', 'manager'), async (req, res) => {
+  const {
+    client_id, site_id, assigned_engineer_id, visit_date,
+    scheduled_start_time, scheduled_end_time, service_type,
+    visit_category, visit_type, visit_reason,
+    purpose, description, priority, status
+  } = req.body || {};
+
+  if (!client_id || !site_id || !assigned_engineer_id || !visit_date || !scheduled_start_time || !scheduled_end_time || !service_type || !purpose) {
+    return res.status(400).json({ error: 'Client, site, engineer, date, schedule times, service type, and purpose are required.' });
+  }
+
+  const ref = nextReferenceNumber('visits', 'VIS', 1001);
+  const id = `v-${crypto.randomUUID().slice(0, 8)}`;
+
+  db.prepare(`
+    INSERT INTO visits (
+      id, reference_number, client_id, site_id, assigned_engineer_id, created_by,
+      visit_date, scheduled_start_time, scheduled_end_time, service_type,
+      visit_category, visit_type, visit_reason,
+      purpose, description, priority, status, is_demo
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+  `).run(
+    id, ref, client_id, site_id, assigned_engineer_id, req.user.id,
+    visit_date, scheduled_start_time, scheduled_end_time, service_type,
+    visit_category || 'Technical Issue', visit_type || 'On-Site Visit', visit_reason || 'Customer Support Request',
+    purpose, description || '', priority || 'Medium', status || 'Assigned'
+  );
+
+  const site = db.prepare('SELECT name FROM sites WHERE id = ?').get(site_id);
+  notifyUsers(
+    [assigned_engineer_id],
+    id,
+    'assigned',
+    'New Visit Assigned',
+    `You have been assigned to ${ref} at ${site?.name || 'client site'} on ${visit_date} (${scheduled_start_time}).`
+  );
+  await dispatchWhatsAppEvent({ eventType: 'assigned', visitId: id });
+  logAudit(req.user, 'VISIT_CREATED', 'visit', id, { reference_number: ref, service_type, assigned_engineer_id });
+
+  const created = db.prepare(`
+    SELECT v.*, c.name as client_name, s.name as site_name, s.address as site_address,
+           s.contact_person, s.contact_phone, u.full_name as engineer_name, u.specialization as engineer_specialization
+    FROM visits v
+    JOIN clients c ON v.client_id = c.id
+    JOIN sites s ON v.site_id = s.id
+    JOIN users u ON v.assigned_engineer_id = u.id
+    WHERE v.id = ?
+  `).get(id);
+  res.status(201).json(hydrateVisits([created])[0]);
+});
+
+app.patch('/api/visits/:id', requireAuth, async (req, res) => {
+  const { id } = req.params;
+  const existing = db.prepare('SELECT * FROM visits WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Visit not found' });
+
+  if (req.user.role === 'engineer' && existing.assigned_engineer_id !== req.user.id) {
+    return res.status(403).json({ error: 'You can only update your own assigned visits' });
+  }
+
+  const body = req.body || {};
+  const nextStatus = body.status ?? existing.status;
+
+  // Business Rule 5: Cannot complete without a visit report
+  if (nextStatus === 'Completed' && existing.status !== 'Completed') {
+    const report = db.prepare('SELECT id FROM visit_reports WHERE visit_id = ?').get(id);
+    if (!report) {
+      return res.status(400).json({ error: 'Cannot complete a visit without submitting a visit report first.' });
+    }
+  }
+
+  // Business Rule 7: Pending visits must include reason & follow-up
+  const nextPendingReason = body.pending_reason ?? existing.pending_reason;
+  const nextFollowUp = body.follow_up_required ?? existing.follow_up_required;
+  if (nextStatus === 'Pending' && (!nextPendingReason || !nextPendingReason.trim())) {
+    return res.status(400).json({ error: 'Pending visits must include a pending reason.' });
+  }
+
+  db.prepare(`
+    UPDATE visits SET
+      client_id = ?, site_id = ?, assigned_engineer_id = ?,
+      visit_date = ?, scheduled_start_time = ?, scheduled_end_time = ?,
+      service_type = ?, visit_category = ?, visit_type = ?, visit_outcome = ?,
+      visit_reason = ?, cancellation_reason = ?, feedback_category = ?,
+      purpose = ?, description = ?, priority = ?, status = ?,
+      pending_reason = ?, follow_up_required = ?, csat_rating = ?,
+      updated_at = datetime('now')
+    WHERE id = ?
+  `).run(
+    body.client_id ?? existing.client_id,
+    body.site_id ?? existing.site_id,
+    body.assigned_engineer_id ?? existing.assigned_engineer_id,
+    body.visit_date ?? existing.visit_date,
+    body.scheduled_start_time ?? existing.scheduled_start_time,
+    body.scheduled_end_time ?? existing.scheduled_end_time,
+    body.service_type ?? existing.service_type,
+    body.visit_category ?? existing.visit_category ?? 'Technical Issue',
+    body.visit_type ?? existing.visit_type ?? 'On-Site Visit',
+    body.visit_outcome ?? existing.visit_outcome ?? '',
+    body.visit_reason ?? existing.visit_reason ?? 'Customer Support Request',
+    body.cancellation_reason ?? existing.cancellation_reason ?? '',
+    body.feedback_category ?? existing.feedback_category ?? 'Overall Service Quality',
+    body.purpose ?? existing.purpose,
+    body.description ?? existing.description,
+    body.priority ?? existing.priority,
+    nextStatus,
+    nextPendingReason,
+    nextFollowUp,
+    body.csat_rating !== undefined ? body.csat_rating : existing.csat_rating,
+    id
+  );
+
+  // Notifications & Automated WhatsApp Triggers for lifecycle events
+  const managers = getManagersAndAdmins();
+  if (body.assigned_engineer_id && body.assigned_engineer_id !== existing.assigned_engineer_id) {
+    notifyUsers([body.assigned_engineer_id], id, 'assigned', 'Visit Assigned', `${existing.reference_number} has been assigned to you.`);
+    await dispatchWhatsAppEvent({ eventType: 'assigned', visitId: id });
+  }
+  const scheduleChanged =
+    (body.visit_date && body.visit_date !== existing.visit_date) ||
+    (body.scheduled_start_time && body.scheduled_start_time !== existing.scheduled_start_time) ||
+    (body.scheduled_end_time && body.scheduled_end_time !== existing.scheduled_end_time);
+  if (scheduleChanged) {
+    notifyUsers([body.assigned_engineer_id ?? existing.assigned_engineer_id, ...managers], id, 'rescheduled', 'Visit Rescheduled', `${existing.reference_number} was rescheduled to ${body.visit_date ?? existing.visit_date}.`);
+    await dispatchWhatsAppEvent({ eventType: 'rescheduled', visitId: id });
+  }
+  if (nextStatus === 'Cancelled' && existing.status !== 'Cancelled') {
+    notifyUsers([body.assigned_engineer_id ?? existing.assigned_engineer_id, ...managers], id, 'cancelled', 'Visit Cancelled', `${existing.reference_number} has been cancelled.`);
+    await dispatchWhatsAppEvent({ eventType: 'cancelled', visitId: id });
+  }
+  if (nextStatus === 'Completed' && existing.status !== 'Completed') {
+    notifyUsers(managers, id, 'approval_required', 'Visit Completed - Approval Needed', `${existing.reference_number} was completed by ${req.user.full_name} and awaits review.`);
+  }
+
+  syncLinkedTicketFromVisit(id, nextStatus);
+  logAudit(req.user, 'VISIT_UPDATED', 'visit', id, { status: nextStatus, reference_number: existing.reference_number });
+
+  const updated = db.prepare(`
+    SELECT v.*, c.name as client_name, s.name as site_name, s.address as site_address,
+           s.contact_person, s.contact_phone, u.full_name as engineer_name, u.specialization as engineer_specialization
+    FROM visits v
+    JOIN clients c ON v.client_id = c.id
+    JOIN sites s ON v.site_id = s.id
+    JOIN users u ON v.assigned_engineer_id = u.id
+    WHERE v.id = ?
+  `).get(id);
+  res.json(hydrateVisits([updated])[0]);
+});
+
+app.post('/api/visits/:id/check-in', requireAuth, (req, res) => {
+  const { id } = req.params;
+  const { lat, lng } = req.body || {};
+  const existing = db.prepare('SELECT * FROM visits WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Visit not found' });
+  if (req.user.role === 'engineer' && existing.assigned_engineer_id !== req.user.id) {
+    return res.status(403).json({ error: 'Not authorized' });
+  }
+  const now = new Date().toISOString();
+  db.prepare(`
+    UPDATE visits SET check_in_at = ?, check_in_lat = ?, check_in_lng = ?, status = 'In Progress', updated_at = datetime('now')
+    WHERE id = ?
+  `).run(now, lat ?? null, lng ?? null, id);
+
+  notifyUsers(getManagersAndAdmins(), id, 'check_in', 'Engineer Checked In', `${req.user.full_name} checked in for ${existing.reference_number}.`);
+  syncLinkedTicketFromVisit(id, 'In Progress');
+  logAudit(req.user, 'VISIT_CHECK_IN', 'visit', id, { check_in_at: now, lat, lng });
+
+  const updated = db.prepare(`
+    SELECT v.*, c.name as client_name, s.name as site_name, s.address as site_address,
+           s.contact_person, s.contact_phone, u.full_name as engineer_name, u.specialization as engineer_specialization
+    FROM visits v JOIN clients c ON v.client_id = c.id JOIN sites s ON v.site_id = s.id JOIN users u ON v.assigned_engineer_id = u.id
+    WHERE v.id = ?
+  `).get(id);
+  res.json(hydrateVisits([updated])[0]);
+});
+
+app.post('/api/visits/:id/check-out', requireAuth, (req, res) => {
+  const { id } = req.params;
+  const { lat, lng, complete } = req.body || {};
+  const existing = db.prepare('SELECT * FROM visits WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Visit not found' });
+  if (req.user.role === 'engineer' && existing.assigned_engineer_id !== req.user.id) {
+    return res.status(403).json({ error: 'Not authorized' });
+  }
+  if (complete) {
+    const report = db.prepare('SELECT id FROM visit_reports WHERE visit_id = ?').get(id);
+    if (!report) {
+      return res.status(400).json({ error: 'Cannot complete visit without submitting a visit report.' });
+    }
+  }
+  const now = new Date().toISOString();
+  let durationMins = existing.actual_duration_minutes;
+  if (existing.check_in_at) {
+    durationMins = Math.max(1, Math.round((new Date(now).getTime() - new Date(existing.check_in_at).getTime()) / 60000));
+  }
+  const nextStatus = complete ? 'Completed' : existing.status;
+
+  db.prepare(`
+    UPDATE visits SET check_out_at = ?, check_out_lat = ?, check_out_lng = ?, actual_duration_minutes = ?, status = ?, updated_at = datetime('now')
+    WHERE id = ?
+  `).run(now, lat ?? null, lng ?? null, durationMins, nextStatus, id);
+
+  if (complete) {
+    notifyUsers(getManagersAndAdmins(), id, 'completed', 'Visit Completed', `${existing.reference_number} completed in ${durationMins || 0} mins. Ready for approval.`);
+  }
+  syncLinkedTicketFromVisit(id, nextStatus);
+  logAudit(req.user, 'VISIT_CHECK_OUT', 'visit', id, { check_out_at: now, durationMins, complete: Boolean(complete) });
+
+  const updated = db.prepare(`
+    SELECT v.*, c.name as client_name, s.name as site_name, s.address as site_address,
+           s.contact_person, s.contact_phone, u.full_name as engineer_name, u.specialization as engineer_specialization
+    FROM visits v JOIN clients c ON v.client_id = c.id JOIN sites s ON v.site_id = s.id JOIN users u ON v.assigned_engineer_id = u.id
+    WHERE v.id = ?
+  `).get(id);
+  res.json(hydrateVisits([updated])[0]);
+});
+
+app.post('/api/visits/:id/report', requireAuth, (req, res) => {
+  const { id } = req.params;
+  const existing = db.prepare('SELECT * FROM visits WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Visit not found' });
+  if (req.user.role === 'engineer' && existing.assigned_engineer_id !== req.user.id) {
+    return res.status(403).json({ error: 'Not authorized' });
+  }
+
+  const {
+    work_performed, software_activities, hardware_activities,
+    issues_identified, actions_taken, pending_requirements,
+    recommendations, additional_notes, issues_resolved_count,
+    follow_up_needed, is_critical_issue, csat_rating
+  } = req.body || {};
+
+  if (!work_performed || !actions_taken) {
+    return res.status(400).json({ error: 'Work performed and actions taken are required.' });
+  }
+  if (existing.service_type === 'Both' && (!software_activities?.trim() || !hardware_activities?.trim())) {
+    return res.status(400).json({ error: 'Combined (SW + HW) visits require both Software and Hardware activity records.' });
+  }
+
+  const repExisting = db.prepare('SELECT id FROM visit_reports WHERE visit_id = ?').get(id);
+  if (repExisting) {
+    db.prepare(`
+      UPDATE visit_reports SET
+        work_performed=?, software_activities=?, hardware_activities=?,
+        issues_identified=?, actions_taken=?, pending_requirements=?,
+        recommendations=?, additional_notes=?, issues_resolved_count=?,
+        follow_up_needed=?, updated_at=datetime('now')
+      WHERE visit_id=?
+    `).run(
+      work_performed, software_activities || '', hardware_activities || '',
+      issues_identified || '', actions_taken, pending_requirements || '',
+      recommendations || '', additional_notes || '', Number(issues_resolved_count || 0),
+      follow_up_needed ? 1 : 0, id
+    );
+  } else {
+    db.prepare(`
+      INSERT INTO visit_reports (
+        id, visit_id, work_performed, software_activities, hardware_activities,
+        issues_identified, actions_taken, pending_requirements, recommendations,
+        additional_notes, issues_resolved_count, follow_up_needed, submitted_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      `rep-${crypto.randomUUID().slice(0, 8)}`, id,
+      work_performed, software_activities || '', hardware_activities || '',
+      issues_identified || '', actions_taken, pending_requirements || '',
+      recommendations || '', additional_notes || '', Number(issues_resolved_count || 0),
+      follow_up_needed ? 1 : 0, req.user.id
+    );
+  }
+
+  if (csat_rating) {
+    db.prepare('UPDATE visits SET csat_rating = ? WHERE id = ?').run(Number(csat_rating), id);
+  }
+
+  if (is_critical_issue || existing.priority === 'Critical') {
+    notifyUsers(getManagersAndAdmins(), id, 'critical_issue', 'Critical Issue Reported', `Critical issue logged on ${existing.reference_number}: ${issues_identified || work_performed}`);
+  }
+
+  logAudit(req.user, 'VISIT_REPORT_SUBMITTED', 'visit', id, { reference_number: existing.reference_number });
+
+  const updated = db.prepare(`
+    SELECT v.*, c.name as client_name, s.name as site_name, s.address as site_address,
+           s.contact_person, s.contact_phone, u.full_name as engineer_name, u.specialization as engineer_specialization
+    FROM visits v JOIN clients c ON v.client_id = c.id JOIN sites s ON v.site_id = s.id JOIN users u ON v.assigned_engineer_id = u.id
+    WHERE v.id = ?
+  `).get(id);
+  res.json(hydrateVisits([updated])[0]);
+});
+
+app.post('/api/visits/:id/approve', requireAuth, requireRole('admin', 'manager'), (req, res) => {
+  const { id } = req.params;
+  const existing = db.prepare('SELECT * FROM visits WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Visit not found' });
+  const now = new Date().toISOString();
+  db.prepare('UPDATE visits SET manager_approved = 1, approved_by = ?, approved_at = ?, updated_at = datetime(\'now\') WHERE id = ?').run(req.user.id, now, id);
+  notifyUsers([existing.assigned_engineer_id], id, 'approved', 'Visit Report Approved', `${existing.reference_number} has been reviewed and approved by ${req.user.full_name}.`);
+  logAudit(req.user, 'VISIT_APPROVED', 'visit', id, { reference_number: existing.reference_number });
+
+  const updated = db.prepare(`
+    SELECT v.*, c.name as client_name, s.name as site_name, s.address as site_address,
+           s.contact_person, s.contact_phone, u.full_name as engineer_name, u.specialization as engineer_specialization
+    FROM visits v JOIN clients c ON v.client_id = c.id JOIN sites s ON v.site_id = s.id JOIN users u ON v.assigned_engineer_id = u.id
+    WHERE v.id = ?
+  `).get(id);
+  res.json(hydrateVisits([updated])[0]);
+});
+
+// ================= ATTACHMENTS =================
+app.post('/api/visits/:id/attachments', requireAuth, upload.array('files', 10), (req, res) => {
+  const { id } = req.params;
+  const existing = db.prepare('SELECT * FROM visits WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Visit not found' });
+  const files = req.files || [];
+  const stmt = db.prepare(`
+    INSERT INTO visit_attachments (id, visit_id, file_name, file_type, file_size, storage_path, uploaded_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+  const inserted = [];
+  for (const f of files) {
+    const attId = `att-${crypto.randomUUID().slice(0, 8)}`;
+    const storagePath = `/api/uploads/${f.filename}`;
+    stmt.run(attId, id, f.originalname, f.mimetype, f.size, storagePath, req.user.id);
+    inserted.push({ id: attId, visit_id: id, file_name: f.originalname, file_type: f.mimetype, file_size: f.size, storage_path: storagePath });
+  }
+  logAudit(req.user, 'ATTACHMENT_UPLOADED', 'visit', id, { count: files.length });
+  res.status(201).json(inserted);
+});
+
+app.delete('/api/attachments/:attId', requireAuth, (req, res) => {
+  const { attId } = req.params;
+  const att = db.prepare('SELECT * FROM visit_attachments WHERE id = ?').get(attId);
+  if (!att) return res.status(404).json({ error: 'Attachment not found' });
+  const filePath = path.join(uploadsDir, path.basename(att.storage_path));
+  if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  db.prepare('DELETE FROM visit_attachments WHERE id = ?').run(attId);
+  res.json({ ok: true });
+});
+
+// ================= NOTIFICATIONS =================
+app.get('/api/notifications', requireAuth, (req, res) => {
+  const rows = db.prepare('SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 50').all(req.user.id);
+  res.json(rows.map((n) => ({ ...n, is_read: Boolean(n.is_read) })));
+});
+
+app.patch('/api/notifications/:id/read', requireAuth, (req, res) => {
+  db.prepare('UPDATE notifications SET is_read = 1 WHERE id = ? AND user_id = ?').run(req.params.id, req.user.id);
+  res.json({ ok: true });
+});
+
+app.post('/api/notifications/read-all', requireAuth, (req, res) => {
+  db.prepare('UPDATE notifications SET is_read = 1 WHERE user_id = ?').run(req.user.id);
+  res.json({ ok: true });
+});
+
+// ================= AUDIT LOGS & SETTINGS =================
+app.get('/api/audit-logs', requireAuth, requireRole('admin', 'manager'), (_req, res) => {
+  const rows = db.prepare('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 150').all();
+  res.json(rows.map((r) => ({ ...r, details: JSON.parse(r.details || '{}') })));
+});
+
+app.get('/api/settings', requireAuth, (req, res) => {
+  const rows = db.prepare('SELECT key, value FROM system_settings').all();
+  const obj = {};
+  for (const r of rows) {
+    const parsed = JSON.parse(r.value);
+    if (r.key === 'whatsapp_config') {
+      obj[r.key] = {
+        ...parsed,
+        has_access_token: Boolean(parsed.access_token || process.env.WHATSAPP_ACCESS_TOKEN),
+        access_token: parsed.access_token ? '••••••••••••' : '',
+      };
+    } else {
+      obj[r.key] = parsed;
+    }
+  }
+  res.json(obj);
+});
+
+app.put('/api/settings/:key', requireAuth, requireRole('admin'), (req, res) => {
+  const { key } = req.params;
+  let valueToStore = req.body;
+  if (key === 'whatsapp_config') {
+    const existingRow = db.prepare("SELECT value FROM system_settings WHERE key = 'whatsapp_config'").get();
+    const existingCfg = existingRow ? JSON.parse(existingRow.value) : {};
+    const incomingToken = req.body?.access_token;
+    const preservedToken =
+      !incomingToken || incomingToken.startsWith('••••')
+        ? (existingCfg.access_token || '')
+        : incomingToken.trim();
+    valueToStore = { ...existingCfg, ...req.body, access_token: preservedToken };
+    delete valueToStore.has_access_token;
+  }
+  db.prepare(`
+    INSERT INTO system_settings (key, value, updated_by, updated_at)
+    VALUES (?, ?, ?, datetime('now'))
+    ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_by=excluded.updated_by, updated_at=datetime('now')
+  `).run(key, JSON.stringify(valueToStore), req.user.id);
+
+  const auditPayload = key === 'whatsapp_config' ? { ...valueToStore, access_token: valueToStore.access_token ? '***' : '' } : valueToStore;
+  logAudit(req.user, 'SETTINGS_UPDATED', 'settings', key, auditPayload);
+  res.json({ key, value: auditPayload });
+});
+
+// ================= WHATSAPP CLOUD API LOGS & TESTING =================
+app.get('/api/whatsapp/logs', requireAuth, requireRole('admin', 'manager'), (_req, res) => {
+  const rows = db.prepare('SELECT * FROM whatsapp_logs ORDER BY created_at DESC LIMIT 100').all();
+  res.json(rows);
+});
+
+app.post('/api/whatsapp/test', requireAuth, requireRole('admin', 'manager'), async (req, res) => {
+  try {
+    const { phone, recipient_name } = req.body || {};
+    const log = await sendTestWhatsAppMessage({ toPhone: phone, recipientName: recipient_name, actor: req.user });
+    logAudit(req.user, 'WHATSAPP_TEST_SENT', 'whatsapp', log.id, { phone: log.recipient_phone, status: log.status });
+    res.json(log);
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Failed to send test WhatsApp message' });
+  }
+});
+
+app.post('/api/whatsapp/logs/:id/resend', requireAuth, requireRole('admin', 'manager'), async (req, res) => {
+  try {
+    const log = await resendWhatsAppLog(req.params.id);
+    logAudit(req.user, 'WHATSAPP_RESENT', 'whatsapp', log.id, { phone: log.recipient_phone, status: log.status });
+    res.json(log);
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Failed to resend message' });
+  }
+});
+
+// ================= TICKETS & SMART SCHEDULING =================
+function hydrateTickets(rows) {
+  const attachments = db.prepare('SELECT * FROM ticket_attachments ORDER BY created_at DESC').all();
+  const attMap = {};
+  for (const a of attachments) {
+    if (!attMap[a.ticket_id]) attMap[a.ticket_id] = [];
+    attMap[a.ticket_id].push(a);
+  }
+  const historyRows = db.prepare('SELECT * FROM ticket_assignment_history ORDER BY created_at DESC').all();
+  const histMap = {};
+  for (const h of historyRows) {
+    if (!histMap[h.ticket_id]) histMap[h.ticket_id] = [];
+    histMap[h.ticket_id].push({ ...h, had_conflict: Boolean(h.had_conflict) });
+  }
+  const linkedVisits = db.prepare(`
+    SELECT v.id, v.reference_number, v.assigned_engineer_id, v.visit_date, v.scheduled_start_time, v.scheduled_end_time, v.status, u.full_name as engineer_name
+    FROM visits v JOIN users u ON v.assigned_engineer_id = u.id
+  `).all();
+  const visitMap = Object.fromEntries(linkedVisits.map((v) => [v.id, v]));
+
+  return rows.map((t) => ({
+    ...t,
+    is_demo: Boolean(t.is_demo),
+    linked_visit: t.linked_visit_id ? visitMap[t.linked_visit_id] || null : null,
+    attachments: attMap[t.id] || [],
+    assignment_history: histMap[t.id] || [],
+  }));
+}
+
+app.get('/api/tickets', requireAuth, (req, res) => {
+  let query = `
+    SELECT t.*,
+      c.name as client_name,
+      s.name as site_name, s.address as site_address, s.gps_lat, s.gps_lng,
+      cu.full_name as created_by_name,
+      au.full_name as assigned_by_name
+    FROM tickets t
+    JOIN clients c ON t.client_id = c.id
+    JOIN sites s ON t.site_id = s.id
+    LEFT JOIN users cu ON t.created_by = cu.id
+    LEFT JOIN users au ON t.assigned_by = au.id
+  `;
+  const params = [];
+  if (req.user.role === 'engineer') {
+    query += ' JOIN visits lv ON t.linked_visit_id = lv.id WHERE lv.assigned_engineer_id = ?';
+    params.push(req.user.id);
+  }
+  query += ' ORDER BY CASE WHEN t.status = \'Waiting for Assignment\' THEN 0 ELSE 1 END, t.created_at DESC';
+  const rows = db.prepare(query).all(...params);
+  res.json(hydrateTickets(rows));
+});
+
+app.post('/api/tickets', requireAuth, requireRole('admin', 'manager', 'call_center'), (req, res) => {
+  const {
+    client_id, site_id, contact_person, contact_phone,
+    service_type, issue_category, issue_type, issue_source, issue_description, priority,
+    requested_visit_date, preferred_visit_time, preferred_end_time, additional_notes
+  } = req.body || {};
+
+  if (!client_id || !site_id || !contact_person || !contact_phone || !service_type || !issue_category || !issue_description || !requested_visit_date || !preferred_visit_time) {
+    return res.status(400).json({ error: 'All required ticket fields must be provided.' });
+  }
+
+  const ref = nextReferenceNumber('tickets', 'TKT', 2001);
+  const id = `t-${crypto.randomUUID().slice(0, 8)}`;
+  const endTime = preferred_end_time || addHoursToTime(preferred_visit_time, 2);
+
+  db.prepare(`
+    INSERT INTO tickets (
+      id, reference_number, client_id, site_id, contact_person, contact_phone,
+      service_type, issue_category, issue_type, issue_source, issue_description, priority,
+      requested_visit_date, preferred_visit_time, preferred_end_time,
+      additional_notes, status, created_by, is_demo
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Waiting for Assignment', ?, 0)
+  `).run(
+    id, ref, client_id, site_id, contact_person.trim(), contact_phone.trim(),
+    service_type, issue_category.trim(), issue_type || 'Incident', issue_source || 'Phone Call',
+    issue_description.trim(), priority || 'Medium',
+    requested_visit_date, preferred_visit_time, endTime,
+    additional_notes || '', req.user.id
+  );
+
+  const site = db.prepare('SELECT name FROM sites WHERE id = ?').get(site_id);
+  notifyUsers(
+    getManagersAndAdmins(),
+    null,
+    'ticket_submitted',
+    'New Support Ticket Waiting for Assignment',
+    `${ref} (${priority || 'Medium'}) submitted by ${req.user.full_name} for ${site?.name || 'client site'} on ${requested_visit_date} at ${preferred_visit_time}.`
+  );
+  logAudit(req.user, 'TICKET_CREATED', 'ticket', id, { reference_number: ref, service_type, requested_visit_date, preferred_visit_time });
+
+  const created = db.prepare(`
+    SELECT t.*, c.name as client_name, s.name as site_name, s.address as site_address, s.gps_lat, s.gps_lng,
+           cu.full_name as created_by_name, au.full_name as assigned_by_name
+    FROM tickets t
+    JOIN clients c ON t.client_id = c.id
+    JOIN sites s ON t.site_id = s.id
+    LEFT JOIN users cu ON t.created_by = cu.id
+    LEFT JOIN users au ON t.assigned_by = au.id
+    WHERE t.id = ?
+  `).get(id);
+  res.status(201).json(hydrateTickets([created])[0]);
+});
+
+app.post('/api/tickets/:id/attachments', requireAuth, requireRole('admin', 'manager', 'call_center'), upload.array('files', 10), (req, res) => {
+  const { id } = req.params;
+  const existing = db.prepare('SELECT * FROM tickets WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Ticket not found' });
+  const files = req.files || [];
+  const stmt = db.prepare(`
+    INSERT INTO ticket_attachments (id, ticket_id, file_name, file_type, file_size, storage_path, uploaded_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+  const inserted = [];
+  for (const f of files) {
+    const attId = `tatt-${crypto.randomUUID().slice(0, 8)}`;
+    const storagePath = `/api/uploads/${f.filename}`;
+    stmt.run(attId, id, f.originalname, f.mimetype, f.size, storagePath, req.user.id);
+    inserted.push({ id: attId, ticket_id: id, file_name: f.originalname, file_type: f.mimetype, file_size: f.size, storage_path: storagePath });
+  }
+  logAudit(req.user, 'TICKET_ATTACHMENT_UPLOADED', 'ticket', id, { count: files.length });
+  res.status(201).json(inserted);
+});
+
+app.patch('/api/tickets/:id', requireAuth, requireRole('admin', 'manager', 'call_center'), (req, res) => {
+  const { id } = req.params;
+  const existing = db.prepare('SELECT * FROM tickets WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Ticket not found' });
+  const body = req.body || {};
+  const nextStatus = body.status ?? existing.status;
+
+  db.prepare(`
+    UPDATE tickets SET
+      status = ?, priority = ?, requested_visit_date = ?, preferred_visit_time = ?,
+      preferred_end_time = ?, additional_notes = ?, updated_at = datetime('now')
+    WHERE id = ?
+  `).run(
+    nextStatus,
+    body.priority ?? existing.priority,
+    body.requested_visit_date ?? existing.requested_visit_date,
+    body.preferred_visit_time ?? existing.preferred_visit_time,
+    body.preferred_end_time ?? existing.preferred_end_time,
+    body.additional_notes ?? existing.additional_notes,
+    id
+  );
+  logAudit(req.user, 'TICKET_UPDATED', 'ticket', id, { status: nextStatus, reference_number: existing.reference_number });
+
+  const updated = db.prepare(`
+    SELECT t.*, c.name as client_name, s.name as site_name, s.address as site_address, s.gps_lat, s.gps_lng,
+           cu.full_name as created_by_name, au.full_name as assigned_by_name
+    FROM tickets t
+    JOIN clients c ON t.client_id = c.id
+    JOIN sites s ON t.site_id = s.id
+    LEFT JOIN users cu ON t.created_by = cu.id
+    LEFT JOIN users au ON t.assigned_by = au.id
+    WHERE t.id = ?
+  `).get(id);
+  res.json(hydrateTickets([updated])[0]);
+});
+
+app.get('/api/schedule/availability', requireAuth, requireRole('admin', 'manager'), (req, res) => {
+  const date = String(req.query.date || new Date().toISOString().slice(0, 10));
+  const startTime = String(req.query.start_time || '09:00');
+  const endTime = String(req.query.end_time || addHoursToTime(startTime, 2));
+  const siteId = req.query.site_id ? String(req.query.site_id) : null;
+  const serviceType = String(req.query.service_type || 'Both');
+  const excludeVisitId = req.query.exclude_visit_id ? String(req.query.exclude_visit_id) : null;
+
+  const availability = computeEngineerAvailability({
+    date,
+    startTime,
+    endTime,
+    siteId,
+    serviceType,
+    excludeVisitId,
+  });
+  res.json(availability);
+});
+
+app.post('/api/tickets/:id/assign', requireAuth, requireRole('admin', 'manager'), async (req, res) => {
+  const { id } = req.params;
+  const ticket = db.prepare(`
+    SELECT t.*, s.name as site_name, c.name as client_name
+    FROM tickets t
+    JOIN sites s ON t.site_id = s.id
+    JOIN clients c ON t.client_id = c.id
+    WHERE t.id = ?
+  `).get(id);
+  if (!ticket) return res.status(404).json({ error: 'Ticket not found' });
+
+  const {
+    engineer_id,
+    visit_date = ticket.requested_visit_date,
+    start_time = ticket.preferred_visit_time,
+    end_time = ticket.preferred_end_time || addHoursToTime(ticket.preferred_visit_time, 2),
+    override_conflict = false,
+    override_reason = '',
+    notes = '',
+  } = req.body || {};
+
+  if (!engineer_id) return res.status(400).json({ error: 'Please select an engineer to assign.' });
+
+  const availability = computeEngineerAvailability({
+    date: visit_date,
+    startTime: start_time,
+    endTime: end_time,
+    siteId: ticket.site_id,
+    serviceType: ticket.service_type,
+    excludeVisitId: ticket.linked_visit_id || null,
+  });
+  const engEval = availability.engineers.find((e) => e.engineer.id === engineer_id);
+  if (!engEval) return res.status(404).json({ error: 'Selected engineer not found or inactive.' });
+
+  if (engEval.has_overlap && !override_conflict) {
+    return res.status(409).json({
+      error: `Schedule conflict detected for ${engEval.engineer.full_name} during ${start_time}–${end_time}. Explicit manager override is required.`,
+      conflicts: engEval.overlapping_visits,
+    });
+  }
+  if (engEval.has_overlap && override_conflict && !String(override_reason).trim()) {
+    return res.status(400).json({ error: 'Please provide an override reason when assigning an overlapping visit.' });
+  }
+
+  let visitId = ticket.linked_visit_id;
+  let visitRef = null;
+  let actionLabel = 'ASSIGNED';
+
+  if (visitId) {
+    const existingVisit = db.prepare('SELECT * FROM visits WHERE id = ?').get(visitId);
+    if (existingVisit) {
+      visitRef = existingVisit.reference_number;
+      actionLabel = existingVisit.assigned_engineer_id === engineer_id ? 'RESCHEDULED' : 'REASSIGNED';
+      db.prepare(`
+        UPDATE visits SET
+          assigned_engineer_id = ?, visit_date = ?, scheduled_start_time = ?, scheduled_end_time = ?,
+          status = 'Assigned', updated_at = datetime('now')
+        WHERE id = ?
+      `).run(engineer_id, visit_date, start_time, end_time, visitId);
+    } else {
+      visitId = null;
+    }
+  }
+
+  if (!visitId) {
+    visitRef = nextReferenceNumber('visits', 'VIS', 1001);
+    visitId = `v-${crypto.randomUUID().slice(0, 8)}`;
+    db.prepare(`
+      INSERT INTO visits (
+        id, reference_number, client_id, site_id, assigned_engineer_id, created_by,
+        visit_date, scheduled_start_time, scheduled_end_time, service_type,
+        purpose, description, priority, status, ticket_id, is_demo
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Assigned', ?, 0)
+    `).run(
+      visitId, visitRef, ticket.client_id, ticket.site_id, engineer_id, req.user.id,
+      visit_date, start_time, end_time, ticket.service_type,
+      `${ticket.issue_category} (${ticket.reference_number})`,
+      ticket.issue_description,
+      ticket.priority,
+      ticket.id
+    );
+  }
+
+  const now = new Date().toISOString();
+  db.prepare(`
+    UPDATE tickets SET
+      status = 'Assigned', linked_visit_id = ?, assigned_by = ?, assigned_at = ?,
+      requested_visit_date = ?, preferred_visit_time = ?, preferred_end_time = ?,
+      updated_at = datetime('now')
+    WHERE id = ?
+  `).run(visitId, req.user.id, now, visit_date, start_time, end_time, ticket.id);
+
+  db.prepare(`
+    INSERT INTO ticket_assignment_history (
+      id, ticket_id, visit_id, engineer_id, engineer_name, assigned_by, assigned_by_name,
+      action, notes, had_conflict, override_reason, estimated_travel_minutes, distance_km
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    `tah-${crypto.randomUUID().slice(0, 8)}`,
+    ticket.id,
+    visitId,
+    engineer_id,
+    engEval.engineer.full_name,
+    req.user.id,
+    req.user.full_name,
+    actionLabel,
+    notes || '',
+    engEval.has_overlap ? 1 : 0,
+    override_reason || '',
+    engEval.estimated_travel_minutes ?? null,
+    engEval.distance_km ?? null
+  );
+
+  // Notifications: Assigned Engineer + Call Center Manager
+  notifyUsers(
+    [engineer_id],
+    visitId,
+    'assigned',
+    'New Ticket Visit Assigned',
+    `You have been assigned to ${ticket.reference_number} / ${visitRef} at ${ticket.client_name} (${ticket.site_name}) on ${visit_date} (${start_time}–${end_time}).`
+  );
+  const ccUsers = [...new Set([ticket.created_by, ...getCallCenterUsers()].filter(Boolean))];
+  notifyUsers(
+    ccUsers,
+    visitId,
+    'ticket_assigned',
+    `Ticket Assigned: ${ticket.reference_number}`,
+    `${ticket.reference_number} was assigned by ${req.user.full_name} to ${engEval.engineer.full_name} for ${visit_date} (${start_time}–${end_time}).`
+  );
+
+  // Automated Meta WhatsApp Cloud API dispatch
+  await dispatchWhatsAppEvent({ eventType: 'assigned', visitId });
+
+  logAudit(req.user, 'TICKET_ASSIGNED', 'ticket', ticket.id, {
+    reference_number: ticket.reference_number,
+    visit_reference: visitRef,
+    engineer_id,
+    engineer_name: engEval.engineer.full_name,
+    had_conflict: engEval.has_overlap,
+    override_reason,
+  });
+
+  const updated = db.prepare(`
+    SELECT t.*, c.name as client_name, s.name as site_name, s.address as site_address, s.gps_lat, s.gps_lng,
+           cu.full_name as created_by_name, au.full_name as assigned_by_name
+    FROM tickets t
+    JOIN clients c ON t.client_id = c.id
+    JOIN sites s ON t.site_id = s.id
+    LEFT JOIN users cu ON t.created_by = cu.id
+    LEFT JOIN users au ON t.assigned_by = au.id
+    WHERE t.id = ?
+  `).get(ticket.id);
+  res.json(hydrateTickets([updated])[0]);
+});
+
+// ================= SYSTEM CONFIGURATION & DYNAMIC DROPDOWNS =================
+function getHydratedCategories() {
+  const categories = db.prepare('SELECT * FROM config_categories ORDER BY group_name, name').all();
+  const options = db.prepare('SELECT * FROM config_options ORDER BY display_order ASC, name ASC').all();
+  const optMap = {};
+  for (const o of options) {
+    if (!optMap[o.category_id]) optMap[o.category_id] = [];
+    optMap[o.category_id].push({
+      ...o,
+      is_default: Boolean(o.is_default),
+      is_active: Boolean(o.is_active),
+    });
+  }
+  return categories.map((c) => ({
+    ...c,
+    is_active: Boolean(c.is_active),
+    options: optMap[c.id] || [],
+  }));
+}
+
+app.get('/api/config/categories', requireAuth, (_req, res) => {
+  res.json(getHydratedCategories());
+});
+
+app.post('/api/config/categories', requireAuth, requireRole('admin'), (req, res) => {
+  const { name, code, group_name, description } = req.body || {};
+  if (!name?.trim() || !code?.trim()) {
+    return res.status(400).json({ error: 'Category name and unique code are required.' });
+  }
+  const normalizedCode = code.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
+  const existing = db.prepare('SELECT id FROM config_categories WHERE code = ?').get(normalizedCode);
+  if (existing) return res.status(409).json({ error: 'Category code already exists.' });
+
+  const id = `cat-${crypto.randomUUID().slice(0, 8)}`;
+  db.prepare(`
+    INSERT INTO config_categories (id, code, name, group_name, description, is_active, created_by)
+    VALUES (?, ?, ?, ?, ?, 1, ?)
+  `).run(id, normalizedCode, name.trim(), (group_name || 'Custom Configuration').trim(), (description || '').trim(), req.user.id);
+
+  logAudit(req.user, 'CONFIG_CATEGORY_CREATED', 'config_category', id, { code: normalizedCode, name: name.trim() });
+  const created = getHydratedCategories().find((c) => c.id === id);
+  res.status(201).json(created);
+});
+
+app.patch('/api/config/categories/:id', requireAuth, requireRole('admin'), (req, res) => {
+  const { id } = req.params;
+  const existing = db.prepare('SELECT * FROM config_categories WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Category not found' });
+  const { name, group_name, description, is_active } = req.body || {};
+  db.prepare(`
+    UPDATE config_categories SET name = ?, group_name = ?, description = ?, is_active = ?, updated_at = datetime('now')
+    WHERE id = ?
+  `).run(
+    name?.trim() || existing.name,
+    group_name?.trim() || existing.group_name,
+    description !== undefined ? description : existing.description,
+    typeof is_active === 'boolean' ? (is_active ? 1 : 0) : existing.is_active,
+    id
+  );
+  logAudit(req.user, 'CONFIG_CATEGORY_UPDATED', 'config_category', id, { name, is_active });
+  res.json(getHydratedCategories().find((c) => c.id === id));
+});
+
+app.post('/api/config/categories/:categoryId/options', requireAuth, requireRole('admin'), (req, res) => {
+  const { categoryId } = req.params;
+  const category = db.prepare('SELECT * FROM config_categories WHERE id = ?').get(categoryId);
+  if (!category) return res.status(404).json({ error: 'Configuration category not found' });
+
+  const { name, code, description, display_order, is_default, is_active } = req.body || {};
+  if (!name?.trim() || !code?.trim()) {
+    return res.status(400).json({ error: 'Option name and unique code are required.' });
+  }
+  const normalizedCode = code.trim();
+  const dup = db.prepare('SELECT id FROM config_options WHERE category_id = ? AND LOWER(code) = LOWER(?)').get(categoryId, normalizedCode);
+  if (dup) return res.status(409).json({ error: 'An option with this code already exists in this category.' });
+
+  const maxOrder = db.prepare('SELECT COALESCE(MAX(display_order), 0) as m FROM config_options WHERE category_id = ?').get(categoryId).m;
+  const orderVal = typeof display_order === 'number' ? display_order : maxOrder + 10;
+
+  if (is_default) {
+    db.prepare('UPDATE config_options SET is_default = 0 WHERE category_id = ?').run(categoryId);
+  }
+
+  const id = `opt-${crypto.randomUUID().slice(0, 8)}`;
+  db.prepare(`
+    INSERT INTO config_options (id, category_id, code, name, description, display_order, is_default, is_active, created_by, created_by_name)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id, categoryId, normalizedCode, name.trim(), (description || '').trim(),
+    orderVal, is_default ? 1 : 0, is_active === false ? 0 : 1,
+    req.user.id, req.user.full_name
+  );
+
+  logAudit(req.user, 'CONFIG_OPTION_CREATED', 'config_option', id, { category: category.code, code: normalizedCode, name: name.trim() });
+  const row = db.prepare('SELECT * FROM config_options WHERE id = ?').get(id);
+  res.status(201).json({ ...row, is_default: Boolean(row.is_default), is_active: Boolean(row.is_active) });
+});
+
+app.patch('/api/config/options/:optionId', requireAuth, requireRole('admin'), (req, res) => {
+  const { optionId } = req.params;
+  const existing = db.prepare('SELECT * FROM config_options WHERE id = ?').get(optionId);
+  if (!existing) return res.status(404).json({ error: 'Configuration option not found' });
+
+  const { name, code, description, display_order, is_default, is_active } = req.body || {};
+  const nextCode = (code ?? existing.code).trim();
+  const dup = db.prepare('SELECT id FROM config_options WHERE category_id = ? AND LOWER(code) = LOWER(?) AND id <> ?').get(existing.category_id, nextCode, optionId);
+  if (dup) return res.status(409).json({ error: 'Option code already exists in this category.' });
+
+  if (is_default === true) {
+    db.prepare('UPDATE config_options SET is_default = 0 WHERE category_id = ?').run(existing.category_id);
+  }
+
+  db.prepare(`
+    UPDATE config_options SET
+      name = ?, code = ?, description = ?, display_order = ?, is_default = ?, is_active = ?, updated_at = datetime('now')
+    WHERE id = ?
+  `).run(
+    name !== undefined ? name.trim() : existing.name,
+    nextCode,
+    description !== undefined ? description : existing.description,
+    typeof display_order === 'number' ? display_order : existing.display_order,
+    typeof is_default === 'boolean' ? (is_default ? 1 : 0) : existing.is_default,
+    typeof is_active === 'boolean' ? (is_active ? 1 : 0) : existing.is_active,
+    optionId
+  );
+
+  logAudit(req.user, 'CONFIG_OPTION_UPDATED', 'config_option', optionId, { name, code: nextCode, is_active, is_default });
+  const row = db.prepare('SELECT * FROM config_options WHERE id = ?').get(optionId);
+  res.json({ ...row, is_default: Boolean(row.is_default), is_active: Boolean(row.is_active) });
+});
+
+app.post('/api/config/categories/:categoryId/reorder', requireAuth, requireRole('admin'), (req, res) => {
+  const { categoryId } = req.params;
+  const { option_ids } = req.body || {};
+  if (!Array.isArray(option_ids)) {
+    return res.status(400).json({ error: 'option_ids array is required.' });
+  }
+  const stmt = db.prepare("UPDATE config_options SET display_order = ?, updated_at = datetime('now') WHERE id = ? AND category_id = ?");
+  option_ids.forEach((optId, idx) => {
+    stmt.run((idx + 1) * 10, optId, categoryId);
+  });
+  logAudit(req.user, 'CONFIG_OPTIONS_REORDERED', 'config_category', categoryId, { count: option_ids.length });
+  res.json(getHydratedCategories().find((c) => c.id === categoryId));
+});
+
+app.post('/api/admin/clear-demo', requireAuth, requireRole('admin'), (req, res) => {
+  db.prepare('DELETE FROM tickets WHERE is_demo = 1').run();
+  db.prepare('DELETE FROM visits WHERE is_demo = 1').run();
+  db.prepare('DELETE FROM sites WHERE is_demo = 1').run();
+  db.prepare('DELETE FROM clients WHERE is_demo = 1').run();
+  logAudit(req.user, 'DEMO_DATA_CLEARED', 'system', 'demo', {});
+  res.json({ ok: true });
+});
+
+// Serve built React frontend (dist/) in production deployments
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const distDir = path.resolve(__dirname, '..', 'dist');
+if (fs.existsSync(path.join(distDir, 'index.html'))) {
+  app.use(express.static(distDir));
+  app.get('/{*splat}', (req, res, next) => {
+    if (req.path.startsWith('/api')) return next();
+    res.sendFile(path.join(distDir, 'index.html'));
+  });
+}
+
+app.listen(PORT, () => {
+  console.log(`SmartField FSMS server listening on http://localhost:${PORT}`);
+});

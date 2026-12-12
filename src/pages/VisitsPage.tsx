@@ -1,0 +1,240 @@
+import React, { useMemo, useState } from 'react';
+import { useAuth } from '../context/AuthContext';
+import { DemoBadge, PriorityBadge, ServiceTypeBadge, StatusBadge } from '../components/ui/Badges';
+import { DynamicSelect } from '../components/ui/DynamicSelect';
+import { VisitFormModal } from '../components/visits/VisitFormModal';
+import { VisitDetailModal } from '../components/visits/VisitDetailModal';
+import type { ServiceType, Visit, VisitPriority, VisitStatus } from '../types';
+import { Plus, Search, ArrowUpDown, Eye, Edit3, ChevronLeft, ChevronRight } from 'lucide-react';
+
+export const VisitsPage: React.FC<{ initialVisitId?: string | null; onClearInitialVisit?: () => void }> = ({
+  initialVisitId,
+  onClearInitialVisit,
+}) => {
+  const { visits, user } = useAuth();
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'' | VisitStatus>('');
+  const [serviceFilter, setServiceFilter] = useState<'' | ServiceType>('');
+  const [priorityFilter, setPriorityFilter] = useState<'' | VisitPriority>('');
+  const [sortField, setSortField] = useState<'visit_date' | 'reference_number' | 'priority'>('visit_date');
+  const [sortAsc, setSortAsc] = useState(false);
+  const [page, setPage] = useState(1);
+  const pageSize = 10;
+
+  const [showCreate, setShowCreate] = useState(false);
+  const [editingVisit, setEditingVisit] = useState<Visit | null>(null);
+  const [selectedVisitId, setSelectedVisitId] = useState<string | null>(initialVisitId || null);
+
+  const selectedVisit = useMemo(
+    () => visits.find((v) => v.id === selectedVisitId) || null,
+    [visits, selectedVisitId]
+  );
+
+  const canCreate = user?.role === 'admin' || user?.role === 'manager';
+
+  const filtered = useMemo(() => {
+    const q = search.toLowerCase().trim();
+    return visits
+      .filter((v) => {
+        if (statusFilter && v.status !== statusFilter) return false;
+        if (serviceFilter && v.service_type !== serviceFilter) return false;
+        if (priorityFilter && v.priority !== priorityFilter) return false;
+        if (q) {
+          const hay = `${v.reference_number} ${v.client_name} ${v.site_name} ${v.engineer_name} ${v.purpose}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const valA = a[sortField] || '';
+        const valB = b[sortField] || '';
+        return sortAsc ? valA.localeCompare(valB) : valB.localeCompare(valA);
+      });
+  }, [visits, search, statusFilter, serviceFilter, priorityFilter, sortField, sortAsc]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const paginated = filtered.slice((page - 1) * pageSize, page * pageSize);
+
+  const toggleSort = (field: typeof sortField) => {
+    if (sortField === field) setSortAsc(!sortAsc);
+    else {
+      setSortField(field);
+      setSortAsc(true);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Header & Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-bold tracking-tight">Visit Management</h2>
+          <p className="text-xs text-slate-500">Schedule, dispatch, and monitor SW, HW, and Combined field visits</p>
+        </div>
+        {canCreate && (
+          <button
+            onClick={() => setShowCreate(true)}
+            className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold flex items-center gap-2 shadow-sm cursor-pointer"
+          >
+            <Plus className="w-4 h-4" /> New Field Visit
+          </button>
+        )}
+      </div>
+
+      {/* Filters */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap items-center gap-3">
+        <div className="relative flex-1 min-w-[220px]">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+            placeholder="Search ref #, client, site, engineer, purpose..."
+            className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
+          />
+        </div>
+        <DynamicSelect
+          categoryCode="service_type"
+          value={serviceFilter}
+          onChange={(val) => { setServiceFilter(val as '' | ServiceType); setPage(1); }}
+          allOptionLabel="All Service Types"
+          className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium"
+        />
+        <DynamicSelect
+          categoryCode="visit_status"
+          value={statusFilter}
+          onChange={(val) => { setStatusFilter(val as '' | VisitStatus); setPage(1); }}
+          allOptionLabel="All Statuses"
+          className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium"
+        />
+        <DynamicSelect
+          categoryCode="visit_priority"
+          value={priorityFilter}
+          onChange={(val) => { setPriorityFilter(val as '' | VisitPriority); setPage(1); }}
+          allOptionLabel="All Priorities"
+          className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium"
+        />
+      </div>
+
+      {/* Table */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm text-left">
+            <thead className="bg-slate-50 dark:bg-slate-800/60 text-xs uppercase text-slate-500">
+              <tr>
+                <th className="px-4 py-3 cursor-pointer" onClick={() => toggleSort('reference_number')}>
+                  <span className="inline-flex items-center gap-1">Ref # <ArrowUpDown className="w-3 h-3" /></span>
+                </th>
+                <th className="px-4 py-3">Client / Site</th>
+                <th className="px-4 py-3">Engineer</th>
+                <th className="px-4 py-3 cursor-pointer" onClick={() => toggleSort('visit_date')}>
+                  <span className="inline-flex items-center gap-1">Schedule <ArrowUpDown className="w-3 h-3" /></span>
+                </th>
+                <th className="px-4 py-3">Service</th>
+                <th className="px-4 py-3 cursor-pointer" onClick={() => toggleSort('priority')}>
+                  <span className="inline-flex items-center gap-1">Priority <ArrowUpDown className="w-3 h-3" /></span>
+                </th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {paginated.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="px-4 py-10 text-center text-slate-500">
+                    No visits match your filters.
+                  </td>
+                </tr>
+              ) : (
+                paginated.map((v) => (
+                  <tr key={v.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                    <td className="px-3 py-3 whitespace-nowrap">
+                      <div className="font-mono text-xs font-bold text-blue-600 whitespace-nowrap">{v.reference_number}</div>
+                      {v.is_demo && <DemoBadge />}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="font-medium">{v.client_name}</div>
+                      <div className="text-xs text-slate-500">{v.site_name}</div>
+                    </td>
+                    <td className="px-4 py-3 text-xs font-medium">{v.engineer_name}</td>
+                    <td className="px-4 py-3 text-xs">
+                      <div className="font-medium">{v.visit_date}</div>
+                      <div className="text-slate-500">{v.scheduled_start_time} – {v.scheduled_end_time}</div>
+                    </td>
+                    <td className="px-4 py-3"><ServiceTypeBadge type={v.service_type} /></td>
+                    <td className="px-4 py-3"><PriorityBadge priority={v.priority} /></td>
+                    <td className="px-4 py-3"><StatusBadge status={v.status} overdue={v.is_overdue} /></td>
+                    <td className="px-4 py-3 text-right">
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          onClick={() => setSelectedVisitId(v.id)}
+                          className="p-1.5 rounded-lg hover:bg-blue-50 dark:hover:bg-blue-950 text-blue-600 cursor-pointer"
+                          title="Inspect / Work on Visit"
+                        >
+                          <Eye className="w-4 h-4" />
+                        </button>
+                        {canCreate && (
+                          <button
+                            onClick={() => setEditingVisit(v)}
+                            className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
+                            title="Edit Visit"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Pagination */}
+        <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
+          <span>
+            Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, filtered.length)} of {filtered.length} visits
+          </span>
+          <div className="flex items-center gap-1">
+            <button
+              disabled={page <= 1}
+              onClick={() => setPage((p) => p - 1)}
+              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <span className="px-2 font-medium">Page {page} / {totalPages}</span>
+            <button
+              disabled={page >= totalPages}
+              onClick={() => setPage((p) => p + 1)}
+              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 cursor-pointer"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {(showCreate || editingVisit) && (
+        <VisitFormModal
+          visit={editingVisit}
+          onClose={() => {
+            setShowCreate(false);
+            setEditingVisit(null);
+          }}
+        />
+      )}
+
+      {selectedVisit && (
+        <VisitDetailModal
+          visit={selectedVisit}
+          onClose={() => {
+            setSelectedVisitId(null);
+            onClearInitialVisit?.();
+          }}
+        />
+      )}
+    </div>
+  );
+};
