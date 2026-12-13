@@ -1,9 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { PriorityBadge, ServiceTypeBadge, StatusBadge } from '../components/ui/Badges';
+import { PriorityBadge, ServiceTypeBadge, SettlementStatusBadge, StatusBadge } from '../components/ui/Badges';
 import { VisitDetailModal } from '../components/visits/VisitDetailModal';
 import type { Visit } from '../types';
-import { MapPin, Clock, Phone, ChevronRight, Smartphone, CheckCircle2, Calendar, AlertCircle } from 'lucide-react';
+import { MapPin, Clock, Phone, ChevronRight, Smartphone, CheckCircle2, Calendar, AlertCircle, Wallet } from 'lucide-react';
 
 type MobileTab = 'assigned' | 'today' | 'upcoming' | 'completed' | 'pending';
 
@@ -138,6 +138,15 @@ export const MobileEngineerPage: React.FC = () => {
                 <div className="flex items-center gap-1.5">
                   <Phone className="w-3.5 h-3.5" /> {v.contact_person} ({v.contact_phone})
                 </div>
+                {(v.cash_custody?.cash_received || v.cash_custody?.total_expenses || (v.expenses?.length ?? 0) > 0 || v.cash_custody?.doc_request_note) && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5">
+                    <span className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-200 font-medium">
+                      <Wallet className="w-3.5 h-3.5 text-blue-600" />
+                      Cash: ${(v.cash_custody?.cash_received ?? 0).toFixed(2)} &bull; Spent: ${(v.cash_custody?.total_expenses ?? 0).toFixed(2)}
+                    </span>
+                    <SettlementStatusBadge status={v.cash_custody?.settlement_status || 'Not Submitted'} />
+                  </div>
+                )}
               </div>
 
               <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">

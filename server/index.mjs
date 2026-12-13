@@ -521,6 +521,34 @@ app.patch('/api/sites/:id', requireAuth, requireRole('admin', 'manager'), (req, 
 });
 
 // ================= VISITS =================
+function roundCurrency(n) {
+  return Math.round((Number(n) || 0) * 100) / 100;
+}
+
+function defaultCashCustody(visitId) {
+  return {
+    id: null,
+    visit_id: visitId,
+    cash_received: 0,
+    total_expenses: 0,
+    remaining_balance: 0,
+    additional_spent: 0,
+    settlement_status: 'Not Submitted',
+    submitted_by: null,
+    submitted_at: null,
+    reviewed_by: null,
+    reviewed_by_name: null,
+    reviewed_at: null,
+    manager_comment: '',
+    doc_request_note: '',
+    reopened_by: null,
+    reopened_at: null,
+    reopen_reason: '',
+    settled_by: null,
+    settled_at: null,
+  };
+}
+
 function hydrateVisits(rows) {
   const reports = db.prepare('SELECT * FROM visit_reports').all();
   const reportMap = Object.fromEntries(reports.map((r) => [r.visit_id, r]));
@@ -530,6 +558,23 @@ function hydrateVisits(rows) {
     if (!attMap[a.visit_id]) attMap[a.visit_id] = [];
     attMap[a.visit_id].push(a);
   }
+  const custodies = db.prepare('SELECT * FROM visit_cash_custody').all();
+  const custodyMap = Object.fromEntries(custodies.map((c) => [c.visit_id, c]));
+  const expenses = db.prepare('SELECT * FROM visit_expenses ORDER BY expense_date ASC, created_at ASC').all();
+  const expenseMap = {};
+  for (const e of expenses) {
+    if (!expenseMap[e.visit_id]) expenseMap[e.visit_id] = [];
+    expenseMap[e.visit_id].push(e);
+  }
+  const expenseHist = db.prepare('SELECT * FROM visit_expense_history ORDER BY created_at DESC').all();
+  const expenseHistMap = {};
+  for (const h of expenseHist) {
+    if (!expenseHistMap[h.visit_id]) expenseHistMap[h.visit_id] = [];
+    expenseHistMap[h.visit_id].push({
+      ...h,
+      details: h.details ? JSON.parse(h.details) : {},
+    });
+  }
   const today = new Date().toISOString().slice(0, 10);
   return rows.map((v) => ({
     ...v,
@@ -538,7 +583,20 @@ function hydrateVisits(rows) {
     is_overdue: v.visit_date < today && !['Completed', 'Cancelled'].includes(v.status),
     report: reportMap[v.id] || null,
     attachments: attMap[v.id] || [],
+    cash_custody: custodyMap[v.id] || defaultCashCustody(v.id),
+    expenses: expenseMap[v.id] || [],
+    expense_history: expenseHistMap[v.id] || [],
   }));
+}
+
+function getHydratedVisitById(visitId) {
+  const row = db.prepare(`
+    SELECT v.*, c.name as client_name, s.name as site_name, s.address as site_address,
+           s.contact_person, s.contact_phone, u.full_name as engineer_name, u.specialization as engineer_specialization
+    FROM visits v JOIN clients c ON v.client_id = c.id JOIN sites s ON v.site_id = s.id JOIN users u ON v.assigned_engineer_id = u.id
+    WHERE v.id = ?
+  `).get(visitId);
+  return row ? hydrateVisits([row])[0] : null;
 }
 
 app.get('/api/visits', requireAuth, (req, res) => {
@@ -899,6 +957,504 @@ app.delete('/api/attachments/:attId', requireAuth, (req, res) => {
   if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
   db.prepare('DELETE FROM visit_attachments WHERE id = ?').run(attId);
   res.json({ ok: true });
+});
+
+// ================= CASH CUSTODY & VISIT EXPENSES =================
+function ensureAndRecalculateCustody(visitId) {
+  let custody = db.prepare('SELECT * FROM visit_cash_custody WHERE visit_id = ?').get(visitId);
+  if (!custody) {
+    const id = `cust-${crypto.randomUUID().slice(0, 8)}`;
+    db.prepare(`
+      INSERT INTO visit_cash_custody (id, visit_id, cash_received, total_expenses, remaining_balance, additional_spent, settlement_status, is_demo)
+      VALUES (?, ?, 0, 0, 0, 0, 'Not Submitted', 0)
+    `).run(id, visitId);
+    custody = db.prepare('SELECT * FROM visit_cash_custody WHERE visit_id = ?').get(visitId);
+  }
+  const sumRow = db.prepare('SELECT COALESCE(SUM(amount), 0) as total FROM visit_expenses WHERE visit_id = ?').get(visitId);
+  const cashReceived = roundCurrency(custody.cash_received);
+  const totalExpenses = roundCurrency(sumRow.total);
+  const remainingBalance = roundCurrency(Math.max(0, cashReceived - totalExpenses));
+  const additionalSpent = roundCurrency(Math.max(0, totalExpenses - cashReceived));
+  db.prepare(`
+    UPDATE visit_cash_custody
+    SET cash_received = ?, total_expenses = ?, remaining_balance = ?, additional_spent = ?, updated_at = datetime('now')
+    WHERE visit_id = ?
+  `).run(cashReceived, totalExpenses, remainingBalance, additionalSpent, visitId);
+  return db.prepare('SELECT * FROM visit_cash_custody WHERE visit_id = ?').get(visitId);
+}
+
+function logExpenseHistory(visitId, actor, action, prevStatus, custody, comment = '', details = {}) {
+  db.prepare(`
+    INSERT INTO visit_expense_history (
+      id, visit_id, actor_id, actor_name, actor_role, action, previous_status, new_status,
+      cash_received, total_expenses, remaining_balance, additional_spent, comment, details
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    `exph-${crypto.randomUUID().slice(0, 8)}`,
+    visitId,
+    actor?.id || null,
+    actor?.full_name || 'System',
+    actor?.role || 'system',
+    action,
+    prevStatus || custody?.settlement_status || 'Not Submitted',
+    custody?.settlement_status || 'Not Submitted',
+    roundCurrency(custody?.cash_received),
+    roundCurrency(custody?.total_expenses),
+    roundCurrency(custody?.remaining_balance),
+    roundCurrency(custody?.additional_spent),
+    comment || '',
+    JSON.stringify(details || {})
+  );
+}
+
+function canAccessVisitExpense(user, visit) {
+  return user.role === 'admin' || user.role === 'manager' || visit.assigned_engineer_id === user.id;
+}
+
+function isExpenseLocked(custody) {
+  return custody && (custody.settlement_status === 'Approved' || custody.settlement_status === 'Settled');
+}
+
+app.put('/api/visits/:id/cash-custody', requireAuth, (req, res) => {
+  const { id } = req.params;
+  const visit = db.prepare('SELECT * FROM visits WHERE id = ?').get(id);
+  if (!visit) return res.status(404).json({ error: 'Visit not found' });
+  if (!canAccessVisitExpense(req.user, visit)) return res.status(403).json({ error: 'Access denied' });
+
+  const currentCustody = ensureAndRecalculateCustody(id);
+  if (isExpenseLocked(currentCustody)) {
+    return res.status(403).json({
+      error: 'Approved or settled expense reports are locked. An authorized manager must reopen this report before modifying cash custody.',
+    });
+  }
+
+  const rawCash = Number(req.body?.cash_received);
+  if (!Number.isFinite(rawCash) || rawCash < 0) {
+    return res.status(400).json({ error: 'Cash Received must be a valid non-negative number (0 or greater).' });
+  }
+  const cashReceived = roundCurrency(rawCash);
+  const prevCash = roundCurrency(currentCustody.cash_received);
+
+  db.prepare("UPDATE visit_cash_custody SET cash_received = ?, updated_at = datetime('now') WHERE visit_id = ?").run(cashReceived, id);
+  const updatedCustody = ensureAndRecalculateCustody(id);
+
+  logExpenseHistory(
+    id,
+    req.user,
+    'CUSTODY_UPDATED',
+    currentCustody.settlement_status,
+    updatedCustody,
+    `Cash Received updated from $${prevCash.toFixed(2)} to $${cashReceived.toFixed(2)}.`,
+    { previous_cash_received: prevCash, cash_received: cashReceived }
+  );
+  logAudit(req.user, 'CASH_CUSTODY_UPDATED', 'visit', id, {
+    reference_number: visit.reference_number,
+    cash_received: cashReceived,
+    total_expenses: updatedCustody.total_expenses,
+  });
+
+  res.json(getHydratedVisitById(id));
+});
+
+app.post('/api/visits/:id/expenses', requireAuth, (req, res) => {
+  const { id } = req.params;
+  const visit = db.prepare('SELECT * FROM visits WHERE id = ?').get(id);
+  if (!visit) return res.status(404).json({ error: 'Visit not found' });
+  if (!canAccessVisitExpense(req.user, visit)) return res.status(403).json({ error: 'Access denied' });
+
+  const currentCustody = ensureAndRecalculateCustody(id);
+  if (isExpenseLocked(currentCustody)) {
+    return res.status(403).json({
+      error: 'Approved or settled expense reports cannot be modified without an authorized reopening process.',
+    });
+  }
+
+  const { category, description, amount, expense_date } = req.body || {};
+  const cleanDesc = String(description || '').trim();
+  const parsedAmount = Number(amount);
+  if (!cleanDesc) {
+    return res.status(400).json({ error: 'Expense description is required.' });
+  }
+  if (!Number.isFinite(parsedAmount) || parsedAmount < 0) {
+    return res.status(400).json({ error: 'Expense amount must be a valid non-negative number.' });
+  }
+  const cleanCat = String(category || '').trim() || 'Other';
+  const cleanDate = String(expense_date || '').trim() || visit.visit_date || new Date().toISOString().slice(0, 10);
+  const roundedAmount = roundCurrency(parsedAmount);
+  const expId = `exp-${crypto.randomUUID().slice(0, 8)}`;
+
+  db.prepare(`
+    INSERT INTO visit_expenses (id, visit_id, category, description, amount, expense_date, created_by, is_demo)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+  `).run(expId, id, cleanCat, cleanDesc, roundedAmount, cleanDate, req.user.id);
+
+  const updatedCustody = ensureAndRecalculateCustody(id);
+  logExpenseHistory(
+    id,
+    req.user,
+    'EXPENSE_ADDED',
+    currentCustody.settlement_status,
+    updatedCustody,
+    `Added ${cleanCat} expense: "${cleanDesc}" ($${roundedAmount.toFixed(2)}).`,
+    { expense_id: expId, category: cleanCat, description: cleanDesc, amount: roundedAmount, expense_date: cleanDate }
+  );
+  logAudit(req.user, 'VISIT_EXPENSE_ADDED', 'visit', id, {
+    reference_number: visit.reference_number,
+    expense_id: expId,
+    category: cleanCat,
+    amount: roundedAmount,
+  });
+
+  res.status(201).json({ expense_id: expId, visit: getHydratedVisitById(id) });
+});
+
+app.patch('/api/visits/:id/expenses/:expenseId', requireAuth, (req, res) => {
+  const { id, expenseId } = req.params;
+  const visit = db.prepare('SELECT * FROM visits WHERE id = ?').get(id);
+  if (!visit) return res.status(404).json({ error: 'Visit not found' });
+  if (!canAccessVisitExpense(req.user, visit)) return res.status(403).json({ error: 'Access denied' });
+
+  const existing = db.prepare('SELECT * FROM visit_expenses WHERE id = ? AND visit_id = ?').get(expenseId, id);
+  if (!existing) return res.status(404).json({ error: 'Expense entry not found' });
+
+  const currentCustody = ensureAndRecalculateCustody(id);
+  if (isExpenseLocked(currentCustody)) {
+    return res.status(403).json({
+      error: 'Approved or settled expense reports cannot be modified without an authorized reopening process.',
+    });
+  }
+
+  const nextCategory = req.body?.category !== undefined ? String(req.body.category).trim() : existing.category;
+  const nextDesc = req.body?.description !== undefined ? String(req.body.description).trim() : existing.description;
+  const nextAmountRaw = req.body?.amount !== undefined ? Number(req.body.amount) : existing.amount;
+  const nextDate = req.body?.expense_date !== undefined ? String(req.body.expense_date).trim() : existing.expense_date;
+
+  if (!nextDesc) return res.status(400).json({ error: 'Expense description is required.' });
+  if (!Number.isFinite(nextAmountRaw) || nextAmountRaw < 0) {
+    return res.status(400).json({ error: 'Expense amount must be a valid non-negative number.' });
+  }
+  const nextAmount = roundCurrency(nextAmountRaw);
+
+  db.prepare(`
+    UPDATE visit_expenses
+    SET category = ?, description = ?, amount = ?, expense_date = ?, updated_at = datetime('now')
+    WHERE id = ? AND visit_id = ?
+  `).run(nextCategory || 'Other', nextDesc, nextAmount, nextDate || existing.expense_date, expenseId, id);
+
+  const updatedCustody = ensureAndRecalculateCustody(id);
+  logExpenseHistory(
+    id,
+    req.user,
+    'EXPENSE_UPDATED',
+    currentCustody.settlement_status,
+    updatedCustody,
+    `Updated ${nextCategory} expense: "${nextDesc}" ($${nextAmount.toFixed(2)}).`,
+    { expense_id: expenseId, previous_amount: existing.amount, amount: nextAmount, category: nextCategory }
+  );
+  logAudit(req.user, 'VISIT_EXPENSE_UPDATED', 'visit', id, { reference_number: visit.reference_number, expense_id: expenseId, amount: nextAmount });
+
+  res.json(getHydratedVisitById(id));
+});
+
+app.delete('/api/visits/:id/expenses/:expenseId', requireAuth, (req, res) => {
+  const { id, expenseId } = req.params;
+  const visit = db.prepare('SELECT * FROM visits WHERE id = ?').get(id);
+  if (!visit) return res.status(404).json({ error: 'Visit not found' });
+  if (!canAccessVisitExpense(req.user, visit)) return res.status(403).json({ error: 'Access denied' });
+
+  const existing = db.prepare('SELECT * FROM visit_expenses WHERE id = ? AND visit_id = ?').get(expenseId, id);
+  if (!existing) return res.status(404).json({ error: 'Expense entry not found' });
+
+  const currentCustody = ensureAndRecalculateCustody(id);
+  if (isExpenseLocked(currentCustody)) {
+    return res.status(403).json({
+      error: 'Approved or settled expense reports cannot be modified without an authorized reopening process.',
+    });
+  }
+
+  if (existing.receipt_storage_path) {
+    const filePath = path.join(uploadsDir, path.basename(existing.receipt_storage_path));
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  }
+  db.prepare('DELETE FROM visit_expenses WHERE id = ? AND visit_id = ?').run(expenseId, id);
+
+  const updatedCustody = ensureAndRecalculateCustody(id);
+  logExpenseHistory(
+    id,
+    req.user,
+    'EXPENSE_DELETED',
+    currentCustody.settlement_status,
+    updatedCustody,
+    `Removed ${existing.category} expense: "${existing.description}" ($${Number(existing.amount).toFixed(2)}).`,
+    { expense_id: expenseId, removed_amount: existing.amount, category: existing.category }
+  );
+  logAudit(req.user, 'VISIT_EXPENSE_DELETED', 'visit', id, { reference_number: visit.reference_number, expense_id: expenseId });
+
+  res.json(getHydratedVisitById(id));
+});
+
+app.post('/api/visits/:id/expenses/:expenseId/receipt', requireAuth, upload.single('receipt'), (req, res) => {
+  const { id, expenseId } = req.params;
+  const visit = db.prepare('SELECT * FROM visits WHERE id = ?').get(id);
+  if (!visit) return res.status(404).json({ error: 'Visit not found' });
+  if (!canAccessVisitExpense(req.user, visit)) return res.status(403).json({ error: 'Access denied' });
+
+  const existing = db.prepare('SELECT * FROM visit_expenses WHERE id = ? AND visit_id = ?').get(expenseId, id);
+  if (!existing) return res.status(404).json({ error: 'Expense entry not found' });
+
+  const currentCustody = ensureAndRecalculateCustody(id);
+  if (isExpenseLocked(currentCustody)) {
+    if (req.file?.path && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+    return res.status(403).json({
+      error: 'Approved or settled expense reports cannot be modified without an authorized reopening process.',
+    });
+  }
+  if (!req.file) return res.status(400).json({ error: 'No receipt file uploaded' });
+
+  const isAllowed =
+    req.file.mimetype.startsWith('image/') ||
+    req.file.mimetype === 'application/pdf' ||
+    /\.(png|jpe?g|webp|gif|pdf)$/i.test(req.file.originalname);
+  if (!isAllowed) {
+    if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+    return res.status(400).json({ error: 'Receipt must be an image or PDF file.' });
+  }
+
+  if (existing.receipt_storage_path) {
+    const oldPath = path.join(uploadsDir, path.basename(existing.receipt_storage_path));
+    if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
+  }
+
+  const storagePath = `/api/uploads/${req.file.filename}`;
+  db.prepare(`
+    UPDATE visit_expenses
+    SET receipt_file_name = ?, receipt_file_type = ?, receipt_file_size = ?, receipt_storage_path = ?, updated_at = datetime('now')
+    WHERE id = ? AND visit_id = ?
+  `).run(req.file.originalname, req.file.mimetype, req.file.size, storagePath, expenseId, id);
+
+  logExpenseHistory(
+    id,
+    req.user,
+    'RECEIPT_UPLOADED',
+    currentCustody.settlement_status,
+    currentCustody,
+    `Uploaded receipt "${req.file.originalname}" for "${existing.description}".`,
+    { expense_id: expenseId, file_name: req.file.originalname }
+  );
+  logAudit(req.user, 'EXPENSE_RECEIPT_UPLOADED', 'visit', id, { reference_number: visit.reference_number, expense_id: expenseId, file_name: req.file.originalname });
+
+  res.json(getHydratedVisitById(id));
+});
+
+app.delete('/api/visits/:id/expenses/:expenseId/receipt', requireAuth, (req, res) => {
+  const { id, expenseId } = req.params;
+  const visit = db.prepare('SELECT * FROM visits WHERE id = ?').get(id);
+  if (!visit) return res.status(404).json({ error: 'Visit not found' });
+  if (!canAccessVisitExpense(req.user, visit)) return res.status(403).json({ error: 'Access denied' });
+
+  const existing = db.prepare('SELECT * FROM visit_expenses WHERE id = ? AND visit_id = ?').get(expenseId, id);
+  if (!existing) return res.status(404).json({ error: 'Expense entry not found' });
+
+  const currentCustody = ensureAndRecalculateCustody(id);
+  if (isExpenseLocked(currentCustody)) {
+    return res.status(403).json({
+      error: 'Approved or settled expense reports cannot be modified without an authorized reopening process.',
+    });
+  }
+
+  if (existing.receipt_storage_path) {
+    const oldPath = path.join(uploadsDir, path.basename(existing.receipt_storage_path));
+    if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
+  }
+
+  db.prepare(`
+    UPDATE visit_expenses
+    SET receipt_file_name = NULL, receipt_file_type = NULL, receipt_file_size = NULL, receipt_storage_path = NULL, updated_at = datetime('now')
+    WHERE id = ? AND visit_id = ?
+  `).run(expenseId, id);
+
+  logExpenseHistory(
+    id,
+    req.user,
+    'RECEIPT_REMOVED',
+    currentCustody.settlement_status,
+    currentCustody,
+    `Removed receipt attachment from "${existing.description}".`,
+    { expense_id: expenseId }
+  );
+
+  res.json(getHydratedVisitById(id));
+});
+
+app.post('/api/visits/:id/cash-custody/submit', requireAuth, (req, res) => {
+  const { id } = req.params;
+  const visit = db.prepare('SELECT * FROM visits WHERE id = ?').get(id);
+  if (!visit) return res.status(404).json({ error: 'Visit not found' });
+  if (!canAccessVisitExpense(req.user, visit)) return res.status(403).json({ error: 'Access denied' });
+
+  const currentCustody = ensureAndRecalculateCustody(id);
+  if (isExpenseLocked(currentCustody)) {
+    return res.status(403).json({
+      error: 'Approved or settled expense reports cannot be resubmitted unless reopened by an authorized manager.',
+    });
+  }
+
+  const now = new Date().toISOString();
+  const note = String(req.body?.comment || '').trim();
+  db.prepare(`
+    UPDATE visit_cash_custody
+    SET settlement_status = 'Submitted', submitted_by = ?, submitted_at = ?, doc_request_note = '', updated_at = datetime('now')
+    WHERE visit_id = ?
+  `).run(req.user.id, now, id);
+
+  const updatedCustody = ensureAndRecalculateCustody(id);
+  logExpenseHistory(
+    id,
+    req.user,
+    'EXPENSE_SUBMITTED',
+    currentCustody.settlement_status,
+    updatedCustody,
+    note || `Submitted expense report (Cash: $${updatedCustody.cash_received.toFixed(2)}, Spent: $${updatedCustody.total_expenses.toFixed(2)}).`
+  );
+  notifyUsers(
+    getManagersAndAdmins(),
+    id,
+    'expense_submitted',
+    'Expense Report Submitted',
+    `${req.user.full_name} submitted cash custody & expenses ($${updatedCustody.total_expenses.toFixed(2)}) for ${visit.reference_number}.`
+  );
+  logAudit(req.user, 'EXPENSE_REPORT_SUBMITTED', 'visit', id, {
+    reference_number: visit.reference_number,
+    cash_received: updatedCustody.cash_received,
+    total_expenses: updatedCustody.total_expenses,
+  });
+
+  res.json(getHydratedVisitById(id));
+});
+
+app.post('/api/visits/:id/cash-custody/review', requireAuth, requireRole('admin', 'manager'), (req, res) => {
+  const { id } = req.params;
+  const visit = db.prepare('SELECT * FROM visits WHERE id = ?').get(id);
+  if (!visit) return res.status(404).json({ error: 'Visit not found' });
+
+  const { action, comment } = req.body || {};
+  const cleanComment = String(comment || '').trim();
+  const currentCustody = ensureAndRecalculateCustody(id);
+  const prevStatus = currentCustody.settlement_status;
+  const now = new Date().toISOString();
+
+  if (action === 'under_review') {
+    db.prepare(`
+      UPDATE visit_cash_custody
+      SET settlement_status = 'Under Review', reviewed_by = ?, reviewed_by_name = ?, reviewed_at = ?,
+          manager_comment = COALESCE(NULLIF(?, ''), manager_comment), updated_at = datetime('now')
+      WHERE visit_id = ?
+    `).run(req.user.id, req.user.full_name, now, cleanComment, id);
+  } else if (action === 'request_docs') {
+    if (!cleanComment) return res.status(400).json({ error: 'Please specify what additional documentation is required.' });
+    db.prepare(`
+      UPDATE visit_cash_custody
+      SET settlement_status = 'Under Review', reviewed_by = ?, reviewed_by_name = ?, reviewed_at = ?,
+          doc_request_note = ?, manager_comment = ?, updated_at = datetime('now')
+      WHERE visit_id = ?
+    `).run(req.user.id, req.user.full_name, now, cleanComment, cleanComment, id);
+    notifyUsers(
+      [visit.assigned_engineer_id],
+      id,
+      'expense_docs_requested',
+      'Additional Receipt Documentation Requested',
+      `${req.user.full_name} requested additional documentation for ${visit.reference_number}: ${cleanComment}`
+    );
+  } else if (action === 'approve') {
+    db.prepare(`
+      UPDATE visit_cash_custody
+      SET settlement_status = 'Approved', reviewed_by = ?, reviewed_by_name = ?, reviewed_at = ?,
+          manager_comment = ?, doc_request_note = '', updated_at = datetime('now')
+      WHERE visit_id = ?
+    `).run(req.user.id, req.user.full_name, now, cleanComment || currentCustody.manager_comment || 'Approved', id);
+    notifyUsers(
+      [visit.assigned_engineer_id],
+      id,
+      'expense_approved',
+      'Visit Expenses Approved',
+      `Your cash custody & expense report for ${visit.reference_number} was approved by ${req.user.full_name}.`
+    );
+  } else if (action === 'reject') {
+    if (!cleanComment) return res.status(400).json({ error: 'Please provide a reason for rejecting the expense report.' });
+    db.prepare(`
+      UPDATE visit_cash_custody
+      SET settlement_status = 'Rejected', reviewed_by = ?, reviewed_by_name = ?, reviewed_at = ?,
+          manager_comment = ?, updated_at = datetime('now')
+      WHERE visit_id = ?
+    `).run(req.user.id, req.user.full_name, now, cleanComment, id);
+    notifyUsers(
+      [visit.assigned_engineer_id],
+      id,
+      'expense_rejected',
+      'Visit Expenses Rejected',
+      `Your expense report for ${visit.reference_number} was rejected by ${req.user.full_name}: ${cleanComment}`
+    );
+  } else if (action === 'settle') {
+    db.prepare(`
+      UPDATE visit_cash_custody
+      SET settlement_status = 'Settled', settled_by = ?, settled_at = ?,
+          reviewed_by = COALESCE(reviewed_by, ?), reviewed_by_name = COALESCE(reviewed_by_name, ?), reviewed_at = COALESCE(reviewed_at, ?),
+          manager_comment = CASE WHEN ? <> '' THEN ? ELSE manager_comment END,
+          updated_at = datetime('now')
+      WHERE visit_id = ?
+    `).run(req.user.id, now, req.user.id, req.user.full_name, now, cleanComment, cleanComment, id);
+    notifyUsers(
+      [visit.assigned_engineer_id],
+      id,
+      'expense_settled',
+      'Visit Expenses Settled',
+      `Cash custody for ${visit.reference_number} has been marked Settled by ${req.user.full_name}.`
+    );
+  } else if (action === 'reopen') {
+    if (!cleanComment) return res.status(400).json({ error: 'Please provide an authorized reopening reason.' });
+    db.prepare(`
+      UPDATE visit_cash_custody
+      SET settlement_status = 'Not Submitted', reopened_by = ?, reopened_at = ?, reopen_reason = ?,
+          manager_comment = ?, updated_at = datetime('now')
+      WHERE visit_id = ?
+    `).run(req.user.id, now, cleanComment, `Reopened: ${cleanComment}`, id);
+    notifyUsers(
+      [visit.assigned_engineer_id],
+      id,
+      'expense_reopened',
+      'Expense Report Reopened for Revision',
+      `Your approved/settled expense report for ${visit.reference_number} was reopened by ${req.user.full_name}: ${cleanComment}`
+    );
+  } else {
+    return res.status(400).json({ error: 'Invalid review action' });
+  }
+
+  const actionNames = {
+    under_review: 'EXPENSE_UNDER_REVIEW',
+    request_docs: 'DOCS_REQUESTED',
+    approve: 'EXPENSE_APPROVED',
+    reject: 'EXPENSE_REJECTED',
+    settle: 'EXPENSE_SETTLED',
+    reopen: 'EXPENSE_REOPENED',
+  };
+
+  const updatedCustody = ensureAndRecalculateCustody(id);
+  logExpenseHistory(
+    id,
+    req.user,
+    actionNames[action],
+    prevStatus,
+    updatedCustody,
+    cleanComment || `Status updated to ${updatedCustody.settlement_status}.`
+  );
+  logAudit(req.user, actionNames[action], 'visit', id, {
+    reference_number: visit.reference_number,
+    previous_status: prevStatus,
+    settlement_status: updatedCustody.settlement_status,
+    comment: cleanComment,
+  });
+
+  res.json(getHydratedVisitById(id));
 });
 
 // ================= NOTIFICATIONS =================
@@ -1503,6 +2059,8 @@ app.post('/api/admin/clear-demo', requireAuth, requireRole('admin'), (req, res) 
            ${include_demo_users ? 'OR assigned_engineer_id IN (SELECT id FROM users WHERE is_demo = 1 AND id <> ?)' : ''}
       `).run(...(include_demo_users ? [req.user.id] : []));
     } else {
+      db.prepare('DELETE FROM visit_expenses WHERE is_demo = 1').run();
+      db.prepare('DELETE FROM visit_cash_custody WHERE is_demo = 1').run();
       db.prepare('UPDATE visits SET ticket_id = NULL WHERE ticket_id IN (SELECT id FROM tickets WHERE is_demo = 1)').run();
       db.prepare('UPDATE tickets SET linked_visit_id = NULL WHERE linked_visit_id IN (SELECT id FROM visits WHERE is_demo = 1)').run();
       db.prepare('DELETE FROM tickets WHERE is_demo = 1').run();
@@ -1532,6 +2090,12 @@ app.post('/api/admin/clear-demo', requireAuth, requireRole('admin'), (req, res) 
       db.prepare(`UPDATE visits SET approved_by = NULL WHERE approved_by IN (${demoUserFilter})`).run(req.user.id);
       db.prepare(`UPDATE visit_reports SET submitted_by = NULL WHERE submitted_by IN (${demoUserFilter})`).run(req.user.id);
       db.prepare(`UPDATE visit_attachments SET uploaded_by = NULL WHERE uploaded_by IN (${demoUserFilter})`).run(req.user.id);
+      db.prepare(`UPDATE visit_cash_custody SET submitted_by = NULL WHERE submitted_by IN (${demoUserFilter})`).run(req.user.id);
+      db.prepare(`UPDATE visit_cash_custody SET reviewed_by = NULL WHERE reviewed_by IN (${demoUserFilter})`).run(req.user.id);
+      db.prepare(`UPDATE visit_cash_custody SET reopened_by = NULL WHERE reopened_by IN (${demoUserFilter})`).run(req.user.id);
+      db.prepare(`UPDATE visit_cash_custody SET settled_by = NULL WHERE settled_by IN (${demoUserFilter})`).run(req.user.id);
+      db.prepare(`UPDATE visit_expenses SET created_by = NULL WHERE created_by IN (${demoUserFilter})`).run(req.user.id);
+      db.prepare(`UPDATE visit_expense_history SET actor_id = NULL WHERE actor_id IN (${demoUserFilter})`).run(req.user.id);
       db.prepare(`UPDATE tickets SET created_by = NULL WHERE created_by IN (${demoUserFilter})`).run(req.user.id);
       db.prepare(`UPDATE tickets SET assigned_by = NULL WHERE assigned_by IN (${demoUserFilter})`).run(req.user.id);
       db.prepare(`UPDATE ticket_attachments SET uploaded_by = NULL WHERE uploaded_by IN (${demoUserFilter})`).run(req.user.id);

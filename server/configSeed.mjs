@@ -414,6 +414,38 @@ export const INITIAL_CONFIG_CATEGORIES = [
       { code: 'COMMUNICATION', name: 'Communication & Professionalism', description: 'Clarity of updates and handover' },
     ],
   },
+
+  // G. Finance & Expense Configuration
+  {
+    id: 'cat-expense-category',
+    code: 'expense_category',
+    name: 'Expense Category',
+    group_name: 'Finance & Expense Configuration',
+    description: 'Configurable expense categories for engineer cash custody and visit expenses',
+    options: [
+      { code: 'TRANSPORTATION', name: 'Transportation', description: 'Taxi, train, bus, flight, or transit fare', is_default: true },
+      { code: 'FUEL', name: 'Fuel', description: 'Vehicle fuel and mileage expenses' },
+      { code: 'ACCOMMODATION', name: 'Accommodation', description: 'Hotel or overnight lodging for multi-day site visits' },
+      { code: 'MEALS', name: 'Meals', description: 'Field travel meals and subsistence' },
+      { code: 'PARKING', name: 'Parking', description: 'Site parking, garage, and toll fees' },
+      { code: 'OTHER', name: 'Other', description: 'Miscellaneous approved field expenses' },
+    ],
+  },
+  {
+    id: 'cat-expense-settlement-status',
+    code: 'expense_settlement_status',
+    name: 'Expense Settlement Status',
+    group_name: 'Finance & Expense Configuration',
+    description: 'Settlement and manager approval lifecycle statuses for visit cash custody',
+    options: [
+      { code: 'NOT_SUBMITTED', name: 'Not Submitted', description: 'Expense lines drafted, not yet submitted for review', is_default: true },
+      { code: 'SUBMITTED', name: 'Submitted', description: 'Submitted by engineer for manager review' },
+      { code: 'UNDER_REVIEW', name: 'Under Review', description: 'Currently under manager review or awaiting additional documentation' },
+      { code: 'APPROVED', name: 'Approved', description: 'Approved by authorized manager and locked from engineer edits' },
+      { code: 'REJECTED', name: 'Rejected', description: 'Rejected or returned to engineer for correction' },
+      { code: 'SETTLED', name: 'Settled', description: 'Financially reconciled and settled' },
+    ],
+  },
 ];
 
 export function seedConfigMasterData() {

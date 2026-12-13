@@ -81,6 +81,33 @@ export const api = {
     request<any>(`/visits/${id}/report`, { method: 'POST', body: JSON.stringify(data) }),
   approveVisit: (id: string) => request<any>(`/visits/${id}/approve`, { method: 'POST' }),
 
+  updateCashCustody: (visitId: string, cash_received: number) =>
+    request<any>(`/visits/${visitId}/cash-custody`, { method: 'PUT', body: JSON.stringify({ cash_received }) }),
+  addVisitExpense: (
+    visitId: string,
+    payload: { category: string; description: string; amount: number; expense_date: string }
+  ) => request<{ expense_id: string; visit: any }>(`/visits/${visitId}/expenses`, { method: 'POST', body: JSON.stringify(payload) }),
+  updateVisitExpense: (
+    visitId: string,
+    expenseId: string,
+    payload: { category?: string; description?: string; amount?: number; expense_date?: string }
+  ) => request<any>(`/visits/${visitId}/expenses/${expenseId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  deleteVisitExpense: (visitId: string, expenseId: string) =>
+    request<any>(`/visits/${visitId}/expenses/${expenseId}`, { method: 'DELETE' }),
+  uploadExpenseReceipt: (visitId: string, expenseId: string, file: File) => {
+    const fd = new FormData();
+    fd.append('receipt', file);
+    return request<any>(`/visits/${visitId}/expenses/${expenseId}/receipt`, { method: 'POST', body: fd });
+  },
+  deleteExpenseReceipt: (visitId: string, expenseId: string) =>
+    request<any>(`/visits/${visitId}/expenses/${expenseId}/receipt`, { method: 'DELETE' }),
+  submitVisitExpenses: (visitId: string, comment?: string) =>
+    request<any>(`/visits/${visitId}/cash-custody/submit`, { method: 'POST', body: JSON.stringify({ comment }) }),
+  reviewVisitExpenses: (
+    visitId: string,
+    payload: { action: 'under_review' | 'request_docs' | 'approve' | 'reject' | 'settle' | 'reopen'; comment?: string }
+  ) => request<any>(`/visits/${visitId}/cash-custody/review`, { method: 'POST', body: JSON.stringify(payload) }),
+
   uploadAttachments: (visitId: string, files: FileList | File[]) => {
     const fd = new FormData();
     Array.from(files).forEach((f) => fd.append('files', f));

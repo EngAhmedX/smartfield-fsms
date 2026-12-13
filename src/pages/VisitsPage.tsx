@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { DemoBadge, PriorityBadge, ServiceTypeBadge, StatusBadge } from '../components/ui/Badges';
+import { DemoBadge, PriorityBadge, ServiceTypeBadge, SettlementStatusBadge, StatusBadge } from '../components/ui/Badges';
 import { DynamicSelect } from '../components/ui/DynamicSelect';
 import { VisitFormModal } from '../components/visits/VisitFormModal';
 import { VisitDetailModal } from '../components/visits/VisitDetailModal';
@@ -135,13 +135,14 @@ export const VisitsPage: React.FC<{ initialVisitId?: string | null; onClearIniti
                   <span className="inline-flex items-center gap-1">Priority <ArrowUpDown className="w-3 h-3" /></span>
                 </th>
                 <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Cash / Expenses</th>
                 <th className="px-4 py-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {paginated.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-10 text-center text-slate-500">
+                  <td colSpan={9} className="px-4 py-10 text-center text-slate-500">
                     No visits match your filters.
                   </td>
                 </tr>
@@ -164,6 +165,18 @@ export const VisitsPage: React.FC<{ initialVisitId?: string | null; onClearIniti
                     <td className="px-4 py-3"><ServiceTypeBadge type={v.service_type} /></td>
                     <td className="px-4 py-3"><PriorityBadge priority={v.priority} /></td>
                     <td className="px-4 py-3"><StatusBadge status={v.status} overdue={v.is_overdue} /></td>
+                    <td className="px-4 py-3 text-xs whitespace-nowrap">
+                      {(v.cash_custody?.cash_received || v.cash_custody?.total_expenses || (v.expenses?.length ?? 0) > 0) ? (
+                        <div className="space-y-1">
+                          <div className="font-semibold text-slate-700 dark:text-slate-200">
+                            ${(v.cash_custody?.total_expenses ?? 0).toFixed(2)} / ${(v.cash_custody?.cash_received ?? 0).toFixed(2)}
+                          </div>
+                          <SettlementStatusBadge status={v.cash_custody?.settlement_status || 'Not Submitted'} />
+                        </div>
+                      ) : (
+                        <span className="text-slate-400">$0.00</span>
+                      )}
+                    </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-1">
                         <button

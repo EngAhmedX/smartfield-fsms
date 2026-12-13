@@ -21,6 +21,69 @@ export type TicketStatus =
   | 'Pending'
   | 'Cancelled';
 
+export type SettlementStatus =
+  | 'Not Submitted'
+  | 'Submitted'
+  | 'Under Review'
+  | 'Approved'
+  | 'Rejected'
+  | 'Settled';
+
+export interface VisitExpense {
+  id: string;
+  visit_id: string;
+  category: string;
+  description: string;
+  amount: number;
+  expense_date: string;
+  receipt_file_name: string | null;
+  receipt_file_type: string | null;
+  receipt_file_size: number | null;
+  receipt_storage_path: string | null;
+  created_by?: string | null;
+  created_at?: string;
+}
+
+export interface VisitCashCustody {
+  id: string | null;
+  visit_id: string;
+  cash_received: number;
+  total_expenses: number;
+  remaining_balance: number;
+  additional_spent: number;
+  settlement_status: SettlementStatus;
+  submitted_by: string | null;
+  submitted_at: string | null;
+  reviewed_by: string | null;
+  reviewed_by_name: string | null;
+  reviewed_at: string | null;
+  manager_comment: string;
+  doc_request_note: string;
+  reopened_by: string | null;
+  reopened_at: string | null;
+  reopen_reason: string;
+  settled_by: string | null;
+  settled_at: string | null;
+}
+
+export interface VisitExpenseHistory {
+  id: string;
+  visit_id: string;
+  actor_id: string | null;
+  actor_name: string;
+  actor_role: string;
+  action: string;
+  previous_status: string | null;
+  new_status: string | null;
+  cash_received: number | null;
+  total_expenses: number | null;
+  remaining_balance: number | null;
+  additional_spent: number | null;
+  comment: string;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
 export interface User {
   id: string;
   full_name: string;
@@ -296,6 +359,9 @@ export interface Visit {
   is_overdue: boolean;
   report: VisitReport | null;
   attachments: VisitAttachment[];
+  cash_custody?: VisitCashCustody;
+  expenses?: VisitExpense[];
+  expense_history?: VisitExpenseHistory[];
   created_at: string;
 }
 

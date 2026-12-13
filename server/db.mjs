@@ -270,6 +270,66 @@ export function initSchema() {
       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
       UNIQUE(category_id, code)
     );
+
+    CREATE TABLE IF NOT EXISTS visit_cash_custody (
+      id TEXT PRIMARY KEY,
+      visit_id TEXT NOT NULL UNIQUE REFERENCES visits(id) ON DELETE CASCADE,
+      cash_received REAL NOT NULL DEFAULT 0,
+      total_expenses REAL NOT NULL DEFAULT 0,
+      remaining_balance REAL NOT NULL DEFAULT 0,
+      additional_spent REAL NOT NULL DEFAULT 0,
+      settlement_status TEXT NOT NULL DEFAULT 'Not Submitted',
+      submitted_by TEXT REFERENCES users(id),
+      submitted_at TEXT,
+      reviewed_by TEXT REFERENCES users(id),
+      reviewed_by_name TEXT,
+      reviewed_at TEXT,
+      manager_comment TEXT DEFAULT '',
+      doc_request_note TEXT DEFAULT '',
+      reopened_by TEXT REFERENCES users(id),
+      reopened_at TEXT,
+      reopen_reason TEXT DEFAULT '',
+      settled_by TEXT REFERENCES users(id),
+      settled_at TEXT,
+      is_demo INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS visit_expenses (
+      id TEXT PRIMARY KEY,
+      visit_id TEXT NOT NULL REFERENCES visits(id) ON DELETE CASCADE,
+      category TEXT NOT NULL,
+      description TEXT NOT NULL,
+      amount REAL NOT NULL DEFAULT 0,
+      expense_date TEXT NOT NULL,
+      receipt_file_name TEXT,
+      receipt_file_type TEXT,
+      receipt_file_size INTEGER,
+      receipt_storage_path TEXT,
+      created_by TEXT REFERENCES users(id),
+      is_demo INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS visit_expense_history (
+      id TEXT PRIMARY KEY,
+      visit_id TEXT NOT NULL REFERENCES visits(id) ON DELETE CASCADE,
+      actor_id TEXT REFERENCES users(id),
+      actor_name TEXT NOT NULL,
+      actor_role TEXT NOT NULL,
+      action TEXT NOT NULL,
+      previous_status TEXT,
+      new_status TEXT,
+      cash_received REAL,
+      total_expenses REAL,
+      remaining_balance REAL,
+      additional_spent REAL,
+      comment TEXT DEFAULT '',
+      details TEXT DEFAULT '{}',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 
   // Relax rigid CHECK constraints on visits & tickets so dynamic admin options work
@@ -854,6 +914,105 @@ export function seedDemoData() {
         `rep-${v.id}`, v.id, v.report.work, v.report.sw, v.report.hw,
         v.report.issues, v.report.actions, v.report.pending, v.report.rec,
         v.report.notes, v.report.resolved, v.report.followup, v.eng, isoOffset(v.d, 11, 25)
+      );
+    }
+  }
+
+  // Seed realistic demo cash custody & visit expenses
+  const insertCustody = db.prepare(`
+    INSERT INTO visit_cash_custody (
+      id, visit_id, cash_received, total_expenses, remaining_balance, additional_spent,
+      settlement_status, submitted_by, submitted_at, reviewed_by, reviewed_by_name, reviewed_at,
+      manager_comment, doc_request_note, settled_by, settled_at, is_demo
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+  `);
+  const insertExpenseLine = db.prepare(`
+    INSERT INTO visit_expenses (
+      id, visit_id, category, description, amount, expense_date, created_by, is_demo
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+  `);
+  const insertExpenseHist = db.prepare(`
+    INSERT INTO visit_expense_history (
+      id, visit_id, actor_id, actor_name, actor_role, action, previous_status, new_status,
+      cash_received, total_expenses, remaining_balance, additional_spent, comment, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const demoCustodies = [
+    {
+      vid: 'v-1001', eng: 'u-eng-1', engName: 'Alex Rivera', d: -25, cash: 250,
+      status: 'Settled', comment: 'All receipts verified; remaining $35 returned to petty cash.',
+      lines: [
+        { cat: 'Fuel', desc: 'Round-trip highway fuel to Boston HQ', amt: 65 },
+        { cat: 'Parking', desc: 'Tower downtown garage full-day pass', amt: 42 },
+        { cat: 'Meals', desc: 'Technician working lunch & dinner during patch window', amt: 108 },
+      ],
+    },
+    {
+      vid: 'v-1003', eng: 'u-eng-2', engName: 'Sarah Jenkins', d: -18, cash: 150,
+      status: 'Approved', comment: 'Overrun of $68 approved for emergency hardware courier.',
+      lines: [
+        { cat: 'Transportation', desc: 'Express rail + cab transfer to MedTech Lab', amt: 88 },
+        { cat: 'Other', desc: 'Same-day courier for thermal printhead spare', amt: 95 },
+        { cat: 'Meals', desc: 'On-site lunch allowance', amt: 35 },
+      ],
+    },
+    {
+      vid: 'v-1005', eng: 'u-eng-3', engName: 'Marcus Chen', d: -8, cash: 400,
+      status: 'Submitted', comment: '',
+      lines: [
+        { cat: 'Fuel', desc: 'Diesel fuel for 220km regional substation trip', amt: 92 },
+        { cat: 'Accommodation', desc: '1-night hotel stay near Helios West Substation', amt: 185 },
+        { cat: 'Meals', desc: 'Overnight dinner & breakfast allowance', amt: 54 },
+      ],
+    },
+    {
+      vid: 'v-1009', eng: 'u-eng-4', engName: 'Elena Rostova', d: -1, cash: 100,
+      status: 'Under Review', comment: '', docNote: 'Please attach parking garage receipt for Gate #3 visit.',
+      lines: [
+        { cat: 'Fuel', desc: 'City commute fuel', amt: 38 },
+        { cat: 'Parking', desc: 'Aegis Security Complex visitor parking', amt: 28 },
+      ],
+    },
+  ];
+
+  for (const c of demoCustodies) {
+    const total = Number(c.lines.reduce((s, l) => s + l.amt, 0).toFixed(2));
+    const rem = Number(Math.max(0, c.cash - total).toFixed(2));
+    const add = Number(Math.max(0, total - c.cash).toFixed(2));
+    const subAt = isoOffset(c.d, 16, 0);
+    const revAt = ['Approved', 'Settled', 'Under Review'].includes(c.status) ? isoOffset(c.d, 17, 15) : null;
+    insertCustody.run(
+      `cust-${c.vid}`, c.vid, c.cash, total, rem, add,
+      c.status, c.eng, subAt,
+      revAt ? 'u-mgr-1' : null, revAt ? 'Daniel Mercer' : null, revAt,
+      c.comment || '', c.docNote || '',
+      c.status === 'Settled' ? 'u-mgr-1' : null, c.status === 'Settled' ? isoOffset(c.d + 1, 10, 0) : null
+    );
+    c.lines.forEach((l, idx) => {
+      insertExpenseLine.run(`exp-${c.vid}-${idx + 1}`, c.vid, l.cat, l.desc, l.amt, dateOffset(c.d), c.eng);
+    });
+    insertExpenseHist.run(
+      `exph-${c.vid}-1`, c.vid, c.eng, c.engName, 'engineer', 'EXPENSE_SUBMITTED',
+      'Not Submitted', 'Submitted', c.cash, total, rem, add,
+      `Submitted ${c.lines.length} expense lines totaling $${total.toFixed(2)}.`, subAt
+    );
+    if (c.status === 'Approved' || c.status === 'Settled') {
+      insertExpenseHist.run(
+        `exph-${c.vid}-2`, c.vid, 'u-mgr-1', 'Daniel Mercer', 'manager', 'EXPENSE_APPROVED',
+        'Submitted', 'Approved', c.cash, total, rem, add, c.comment || 'Approved.', revAt
+      );
+    }
+    if (c.status === 'Settled') {
+      insertExpenseHist.run(
+        `exph-${c.vid}-3`, c.vid, 'u-mgr-1', 'Daniel Mercer', 'manager', 'EXPENSE_SETTLED',
+        'Approved', 'Settled', c.cash, total, rem, add, 'Reconciled and settled.', isoOffset(c.d + 1, 10, 0)
+      );
+    }
+    if (c.status === 'Under Review') {
+      insertExpenseHist.run(
+        `exph-${c.vid}-2`, c.vid, 'u-mgr-1', 'Daniel Mercer', 'manager', 'DOCS_REQUESTED',
+        'Submitted', 'Under Review', c.cash, total, rem, add, c.docNote || 'Under review.', revAt
       );
     }
   }

@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../lib/api';
-import { PriorityBadge, ServiceTypeBadge, StatusBadge } from '../ui/Badges';
+import { PriorityBadge, ServiceTypeBadge, SettlementStatusBadge, StatusBadge } from '../ui/Badges';
 import { DynamicSelect } from '../ui/DynamicSelect';
+import { VisitCashCustodySection } from './VisitCashCustodySection';
 import type { Visit } from '../../types';
 import {
   X, MapPin, Phone, User as UserIcon, Clock, CheckCircle2, LogIn, LogOut,
-  Upload, FileText, Trash2, ShieldCheck, AlertTriangle, Navigation,
+  Upload, FileText, Trash2, ShieldCheck, AlertTriangle, Navigation, Wallet,
 } from 'lucide-react';
 
 interface VisitDetailModalProps {
@@ -27,7 +28,7 @@ export const VisitDetailModal: React.FC<VisitDetailModalProps> = ({ visit: initi
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const [tab, setTab] = useState<'overview' | 'report' | 'attachments'>('overview');
+  const [tab, setTab] = useState<'overview' | 'report' | 'custody' | 'attachments'>('overview');
   const [busy, setBusy] = useState(false);
 
   // Pending modal state
@@ -219,10 +220,11 @@ export const VisitDetailModal: React.FC<VisitDetailModalProps> = ({ visit: initi
         </div>
 
         {/* Tabs */}
-        <div className="px-6 border-b border-slate-200 dark:border-slate-800 flex gap-6 text-sm font-medium">
+        <div className="px-6 border-b border-slate-200 dark:border-slate-800 flex gap-5 overflow-x-auto text-sm font-medium">
           {[
             { id: 'overview', label: 'Overview & Check-In' },
             { id: 'report', label: `Visit Report ${visit.report ? '✓' : ''}` },
+            { id: 'custody', label: `Cash Custody & Expenses (${visit.expenses?.length || 0})` },
             { id: 'attachments', label: `Attachments (${visit.attachments.length})` },
           ].map((t) => (
             <button
@@ -288,6 +290,36 @@ export const VisitDetailModal: React.FC<VisitDetailModalProps> = ({ visit: initi
                   <p className="text-slate-700 dark:text-slate-300">{visit.description}</p>
                 </div>
               )}
+
+              {/* Quick Cash Custody & Expense Summary Banner */}
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-200">
+                    <Wallet className="w-4 h-4 text-blue-600" /> Cash Custody:
+                  </span>
+                  <span>Received: <strong>${(visit.cash_custody?.cash_received ?? 0).toFixed(2)}</strong></span>
+                  <span>Expenses: <strong>${(visit.cash_custody?.total_expenses ?? 0).toFixed(2)}</strong></span>
+                  <span>
+                    {(visit.cash_custody?.additional_spent ?? 0) > 0 ? (
+                      <span className="text-rose-600 font-semibold">
+                        Add&apos;l Spent: ${(visit.cash_custody?.additional_spent ?? 0).toFixed(2)}
+                      </span>
+                    ) : (
+                      <span className="text-emerald-600 font-semibold">
+                        Balance: ${(visit.cash_custody?.remaining_balance ?? 0).toFixed(2)}
+                      </span>
+                    )}
+                  </span>
+                  <SettlementStatusBadge status={visit.cash_custody?.settlement_status || 'Not Submitted'} />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTab('custody')}
+                  className="text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
+                >
+                  Open Cash Custody &amp; Expenses &rarr;
+                </button>
+              </div>
 
               {visit.status === 'Pending' && visit.pending_reason && (
                 <div className="p-4 rounded-xl bg-orange-50 dark:bg-orange-950/40 border border-orange-200 dark:border-orange-800 text-sm">
@@ -552,6 +584,10 @@ export const VisitDetailModal: React.FC<VisitDetailModalProps> = ({ visit: initi
                 </div>
               )}
             </form>
+          )}
+
+          {tab === 'custody' && (
+            <VisitCashCustodySection visit={visit} canWork={canWork} canManage={canManage} />
           )}
 
           {tab === 'attachments' && (

@@ -14,7 +14,9 @@ type ReportKind =
   | 'sw_vs_hw'
   | 'pending_issues'
   | 'visit_completion'
-  | 'engineer_workload';
+  | 'engineer_workload'
+  | 'cash_custody_summary'
+  | 'visit_expenses_detail';
 
 const REPORT_TITLES: Record<ReportKind, string> = {
   engineer_performance: 'Engineer Performance Report',
@@ -24,6 +26,8 @@ const REPORT_TITLES: Record<ReportKind, string> = {
   pending_issues: 'Pending Issues Report',
   visit_completion: 'Visit Completion Report',
   engineer_workload: 'Engineer Workload Report',
+  cash_custody_summary: 'Cash Custody & Settlement Report',
+  visit_expenses_detail: 'Visit Expenses (Itemized) Report',
 };
 
 export const ReportsPage: React.FC = () => {
@@ -34,9 +38,12 @@ export const ReportsPage: React.FC = () => {
   const [engineerId, setEngineerId] = useState('');
   const [clientId, setClientId] = useState('');
   const [siteId, setSiteId] = useState('');
+  const [visitId, setVisitId] = useState('');
   const [serviceType, setServiceType] = useState<'' | ServiceType>('');
   const [status, setStatus] = useState<'' | VisitStatus>('');
   const [priority, setPriority] = useState<'' | VisitPriority>('');
+  const [expenseCategory, setExpenseCategory] = useState('');
+  const [settlementStatus, setSettlementStatus] = useState('');
 
   const engineers = users.filter((u) => u.role === 'engineer');
   const sites = clientId ? (clients.find((c) => c.id === clientId)?.sites || []) : clients.flatMap((c) => c.sites);
@@ -48,12 +55,15 @@ export const ReportsPage: React.FC = () => {
       if (engineerId && v.assigned_engineer_id !== engineerId) return false;
       if (clientId && v.client_id !== clientId) return false;
       if (siteId && v.site_id !== siteId) return false;
+      if (visitId && v.id !== visitId) return false;
       if (serviceType && v.service_type !== serviceType) return false;
       if (status && v.status !== status) return false;
       if (priority && v.priority !== priority) return false;
+      if (settlementStatus && (v.cash_custody?.settlement_status || 'Not Submitted') !== settlementStatus) return false;
+      if (expenseCategory && !(v.expenses || []).some((e) => e.category === expenseCategory)) return false;
       return true;
     });
-  }, [visits, dateFrom, dateTo, engineerId, clientId, siteId, serviceType, status, priority]);
+  }, [visits, dateFrom, dateTo, engineerId, clientId, siteId, visitId, serviceType, status, priority, settlementStatus, expenseCategory]);
 
   const { columns, rows } = useMemo(() => {
     if (reportKind === 'engineer_performance' || reportKind === 'engineer_workload') {
@@ -127,6 +137,69 @@ export const ReportsPage: React.FC = () => {
       };
     }
 
+    if (reportKind === 'cash_custody_summary') {
+      const cols = [
+        'Visit Ref #', 'Date', 'Engineer', 'Client', 'Site',
+        'Cash Received', 'Total Expenses', 'Remaining Balance', "Add'l Spent",
+        'Expense Lines', 'Settlement Status', 'Manager Comment',
+      ];
+      const target = filteredVisits.filter(
+        (v) =>
+          (v.cash_custody?.cash_received ?? 0) > 0 ||
+          (v.cash_custody?.total_expenses ?? 0) > 0 ||
+          (v.expenses?.length ?? 0) > 0 ||
+          Boolean(settlementStatus || expenseCategory || visitId)
+      );
+      return {
+        columns: cols,
+        rows: target.map((v) => {
+          const c = v.cash_custody;
+          return [
+            v.reference_number,
+            v.visit_date,
+            v.engineer_name,
+            v.client_name,
+            v.site_name,
+            `$${(c?.cash_received ?? 0).toFixed(2)}`,
+            `$${(c?.total_expenses ?? 0).toFixed(2)}`,
+            `$${(c?.remaining_balance ?? 0).toFixed(2)}`,
+            `$${(c?.additional_spent ?? 0).toFixed(2)}`,
+            v.expenses?.length ?? 0,
+            c?.settlement_status || 'Not Submitted',
+            c?.manager_comment || c?.doc_request_note || '—',
+          ];
+        }),
+      };
+    }
+
+    if (reportKind === 'visit_expenses_detail') {
+      const cols = [
+        'Visit Ref #', 'Expense Date', 'Engineer', 'Client', 'Site',
+        'Expense Category', 'Description', 'Amount', 'Settlement Status', 'Receipt Attached',
+      ];
+      const itemRows: any[][] = [];
+      for (const v of filteredVisits) {
+        for (const e of v.expenses || []) {
+          if (expenseCategory && e.category !== expenseCategory) continue;
+          if (dateFrom && e.expense_date < dateFrom) continue;
+          if (dateTo && e.expense_date > dateTo) continue;
+          itemRows.push([
+            v.reference_number,
+            e.expense_date,
+            v.engineer_name,
+            v.client_name,
+            v.site_name,
+            e.category,
+            e.description,
+            `$${Number(e.amount || 0).toFixed(2)}`,
+            v.cash_custody?.settlement_status || 'Not Submitted',
+            e.receipt_file_name ? `Yes (${e.receipt_file_name})` : 'No',
+          ]);
+        }
+      }
+      return { columns: cols, rows: itemRows };
+    }
+
     // client_history or visit_completion
     const cols = ['Ref #', 'Date', 'Client', 'Site', 'Engineer', 'Service', 'Priority', 'Status', 'Duration (m)', 'Approved'];
     const target = reportKind === 'visit_completion'
@@ -140,7 +213,7 @@ export const ReportsPage: React.FC = () => {
         v.manager_approved ? 'Yes' : 'No',
       ]),
     };
-  }, [reportKind, filteredVisits, engineers]);
+  }, [reportKind, filteredVisits, engineers, settlementStatus, expenseCategory, visitId, dateFrom, dateTo]);
 
   const exportExcel = () => {
     const ws = XLSX.utils.aoa_to_sheet([columns, ...rows]);
@@ -206,43 +279,94 @@ export const ReportsPage: React.FC = () => {
       </div>
 
       {/* Filters */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
-        <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="px-2.5 py-2 rounded-xl border text-xs dark:bg-slate-800 dark:border-slate-700" />
-        <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="px-2.5 py-2 rounded-xl border text-xs dark:bg-slate-800 dark:border-slate-700" />
-        <select value={engineerId} onChange={(e) => setEngineerId(e.target.value)} className="px-2.5 py-2 rounded-xl border text-xs dark:bg-slate-800 dark:border-slate-700">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 items-center">
+        <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="h-9 px-2.5 rounded-xl border text-xs dark:bg-slate-800 dark:border-slate-700 w-full min-w-0" aria-label="Date from" />
+        <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="h-9 px-2.5 rounded-xl border text-xs dark:bg-slate-800 dark:border-slate-700 w-full min-w-0" aria-label="Date to" />
+        <select value={engineerId} onChange={(e) => setEngineerId(e.target.value)} className="h-9 px-2.5 rounded-xl border text-xs dark:bg-slate-800 dark:border-slate-700 w-full min-w-0">
           <option value="">All Engineers</option>
           {engineers.map((e) => <option key={e.id} value={e.id}>{e.full_name}</option>)}
         </select>
-        <select value={clientId} onChange={(e) => { setClientId(e.target.value); setSiteId(''); }} className="px-2.5 py-2 rounded-xl border text-xs dark:bg-slate-800 dark:border-slate-700">
+        <select value={clientId} onChange={(e) => { setClientId(e.target.value); setSiteId(''); }} className="h-9 px-2.5 rounded-xl border text-xs dark:bg-slate-800 dark:border-slate-700 w-full min-w-0">
           <option value="">All Clients</option>
           {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
-        <select value={siteId} onChange={(e) => setSiteId(e.target.value)} className="px-2.5 py-2 rounded-xl border text-xs dark:bg-slate-800 dark:border-slate-700">
+        <select value={siteId} onChange={(e) => setSiteId(e.target.value)} className="h-9 px-2.5 rounded-xl border text-xs dark:bg-slate-800 dark:border-slate-700 w-full min-w-0">
           <option value="">All Sites</option>
           {sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </select>
+        <select value={visitId} onChange={(e) => setVisitId(e.target.value)} className="h-9 px-2.5 rounded-xl border text-xs dark:bg-slate-800 dark:border-slate-700 w-full min-w-0">
+          <option value="">All Visits</option>
+          {visits.map((v) => <option key={v.id} value={v.id}>{v.reference_number} — {v.client_name}</option>)}
         </select>
         <DynamicSelect
           categoryCode="service_type"
           value={serviceType}
           onChange={(val) => setServiceType(val as any)}
           allOptionLabel="All Services"
-          className="px-2.5 py-2 rounded-xl border text-xs dark:bg-slate-800 dark:border-slate-700"
+          className="h-9 px-2.5 rounded-xl border text-xs dark:bg-slate-800 dark:border-slate-700 w-full min-w-0"
         />
         <DynamicSelect
           categoryCode="visit_status"
           value={status}
           onChange={(val) => setStatus(val as any)}
           allOptionLabel="All Statuses"
-          className="px-2.5 py-2 rounded-xl border text-xs dark:bg-slate-800 dark:border-slate-700"
+          className="h-9 px-2.5 rounded-xl border text-xs dark:bg-slate-800 dark:border-slate-700 w-full min-w-0"
         />
         <DynamicSelect
           categoryCode="visit_priority"
           value={priority}
           onChange={(val) => setPriority(val as any)}
           allOptionLabel="All Priorities"
-          className="px-2.5 py-2 rounded-xl border text-xs dark:bg-slate-800 dark:border-slate-700"
+          className="h-9 px-2.5 rounded-xl border text-xs dark:bg-slate-800 dark:border-slate-700 w-full min-w-0"
+        />
+        <DynamicSelect
+          categoryCode="expense_category"
+          value={expenseCategory}
+          onChange={setExpenseCategory}
+          allOptionLabel="All Expense Categories"
+          className="h-9 px-2.5 rounded-xl border text-xs dark:bg-slate-800 dark:border-slate-700 w-full min-w-0"
+        />
+        <DynamicSelect
+          categoryCode="expense_settlement_status"
+          value={settlementStatus}
+          onChange={setSettlementStatus}
+          allOptionLabel="All Settlement Statuses"
+          className="h-9 px-2.5 rounded-xl border text-xs dark:bg-slate-800 dark:border-slate-700 w-full min-w-0"
         />
       </div>
+
+      {/* Expense Report Summary Strip */}
+      {(reportKind === 'cash_custody_summary' || reportKind === 'visit_expenses_detail') && (() => {
+        const cashSum = filteredVisits.reduce((s, v) => s + (Number(v.cash_custody?.cash_received) || 0), 0);
+        const filteredLineSum =
+          reportKind === 'visit_expenses_detail'
+            ? rows.reduce((s, r) => s + (Number(String(r[7]).replace(/[^0-9.-]/g, '')) || 0), 0)
+            : filteredVisits.reduce((s, v) => s + (Number(v.cash_custody?.total_expenses) || 0), 0);
+        const remSum = filteredVisits.reduce((s, v) => s + (Number(v.cash_custody?.remaining_balance) || 0), 0);
+        const addSum = filteredVisits.reduce((s, v) => s + (Number(v.cash_custody?.additional_spent) || 0), 0);
+        return (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-xs">
+              <div className="text-slate-500">Cash Distributed</div>
+              <div className="text-base font-bold mt-0.5">${cashSum.toFixed(2)}</div>
+            </div>
+            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-xs">
+              <div className="text-slate-500">
+                {reportKind === 'visit_expenses_detail' ? 'Matching Expense Lines Total' : 'Total Expenses'}
+              </div>
+              <div className="text-base font-bold text-blue-600 mt-0.5">${filteredLineSum.toFixed(2)}</div>
+            </div>
+            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-xs">
+              <div className="text-slate-500">Remaining Cash Balance</div>
+              <div className="text-base font-bold text-emerald-600 mt-0.5">${remSum.toFixed(2)}</div>
+            </div>
+            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-xs">
+              <div className="text-slate-500">Additional Amount Spent</div>
+              <div className="text-base font-bold text-rose-600 mt-0.5">${addSum.toFixed(2)}</div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Report Table */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">

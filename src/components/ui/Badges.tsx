@@ -1,5 +1,5 @@
 import React from 'react';
-import type { AvailabilityColor, ServiceType, TicketStatus, UserRole, VisitPriority, VisitStatus } from '../../types';
+import type { AvailabilityColor, ServiceType, SettlementStatus, TicketStatus, UserRole, VisitPriority, VisitStatus } from '../../types';
 import { Cpu, Code2, Layers } from 'lucide-react';
 
 const STATUS_STYLES: Record<VisitStatus, string> = {
@@ -121,6 +121,25 @@ export const AvailabilityBadge: React.FC<{ color: AvailabilityColor; label: stri
     {label}
   </span>
 );
+
+const SETTLEMENT_STYLES: Record<SettlementStatus, string> = {
+  'Not Submitted': 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+  Submitted: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800',
+  'Under Review': 'bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800',
+  Approved: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800',
+  Rejected: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800',
+  Settled: 'bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/60 dark:text-teal-300 dark:border-teal-800',
+};
+
+export const SettlementStatusBadge: React.FC<{ status: SettlementStatus | string }> = ({ status }) => {
+  const style = SETTLEMENT_STYLES[status as SettlementStatus] || SETTLEMENT_STYLES['Not Submitted'];
+  return (
+    <span className={`inline-flex items-center whitespace-nowrap px-2.5 py-0.5 rounded-full text-xs font-medium border ${style}`}>
+      <span className="w-1.5 h-1.5 rounded-full bg-current mr-1.5 shrink-0" />
+      {status || 'Not Submitted'}
+    </span>
+  );
+};
 
 export const DemoBadge: React.FC = () => (
   <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300">
