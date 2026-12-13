@@ -1474,12 +1474,115 @@ app.post('/api/config/categories/:categoryId/reorder', requireAuth, requireRole(
 });
 
 app.post('/api/admin/clear-demo', requireAuth, requireRole('admin'), (req, res) => {
-  db.prepare('DELETE FROM tickets WHERE is_demo = 1').run();
-  db.prepare('DELETE FROM visits WHERE is_demo = 1').run();
-  db.prepare('DELETE FROM sites WHERE is_demo = 1').run();
-  db.prepare('DELETE FROM clients WHERE is_demo = 1').run();
-  logAudit(req.user, 'DEMO_DATA_CLEARED', 'system', 'demo', {});
-  res.json({ ok: true });
+  const { include_linked_test_records = false, include_demo_users = false } = req.body || {};
+
+  db.exec('BEGIN;');
+  try {
+    // 1. Delete demo tickets & visits first
+    if (include_linked_test_records) {
+      db.prepare(`
+        UPDATE visits SET ticket_id = NULL
+        WHERE is_demo = 1
+           OR site_id IN (SELECT id FROM sites WHERE is_demo = 1)
+           OR client_id IN (SELECT id FROM clients WHERE is_demo = 1)
+           ${include_demo_users ? 'OR assigned_engineer_id IN (SELECT id FROM users WHERE is_demo = 1 AND id <> ?)' : ''}
+      `).run(...(include_demo_users ? [req.user.id] : []));
+
+      db.prepare(`
+        DELETE FROM tickets
+        WHERE is_demo = 1
+           OR site_id IN (SELECT id FROM sites WHERE is_demo = 1)
+           OR client_id IN (SELECT id FROM clients WHERE is_demo = 1)
+      `).run();
+
+      db.prepare(`
+        DELETE FROM visits
+        WHERE is_demo = 1
+           OR site_id IN (SELECT id FROM sites WHERE is_demo = 1)
+           OR client_id IN (SELECT id FROM clients WHERE is_demo = 1)
+           ${include_demo_users ? 'OR assigned_engineer_id IN (SELECT id FROM users WHERE is_demo = 1 AND id <> ?)' : ''}
+      `).run(...(include_demo_users ? [req.user.id] : []));
+    } else {
+      db.prepare('UPDATE visits SET ticket_id = NULL WHERE ticket_id IN (SELECT id FROM tickets WHERE is_demo = 1)').run();
+      db.prepare('UPDATE tickets SET linked_visit_id = NULL WHERE linked_visit_id IN (SELECT id FROM visits WHERE is_demo = 1)').run();
+      db.prepare('DELETE FROM tickets WHERE is_demo = 1').run();
+      db.prepare('DELETE FROM visits WHERE is_demo = 1').run();
+    }
+
+    // 2. Delete unreferenced demo sites & clients
+    const delSites = db.prepare(`
+      DELETE FROM sites
+      WHERE is_demo = 1
+        AND id NOT IN (SELECT DISTINCT site_id FROM visits)
+        AND id NOT IN (SELECT DISTINCT site_id FROM tickets)
+    `).run();
+
+    const delClients = db.prepare(`
+      DELETE FROM clients
+      WHERE is_demo = 1
+        AND id NOT IN (SELECT DISTINCT client_id FROM sites)
+        AND id NOT IN (SELECT DISTINCT client_id FROM visits)
+        AND id NOT IN (SELECT DISTINCT client_id FROM tickets)
+    `).run();
+
+    let deletedUsers = 0;
+    if (include_demo_users) {
+      const demoUserFilter = "SELECT id FROM users WHERE is_demo = 1 AND id <> ? AND LOWER(email) LIKE '%@fsms.io'";
+      db.prepare(`UPDATE visits SET created_by = NULL WHERE created_by IN (${demoUserFilter})`).run(req.user.id);
+      db.prepare(`UPDATE visits SET approved_by = NULL WHERE approved_by IN (${demoUserFilter})`).run(req.user.id);
+      db.prepare(`UPDATE visit_reports SET submitted_by = NULL WHERE submitted_by IN (${demoUserFilter})`).run(req.user.id);
+      db.prepare(`UPDATE visit_attachments SET uploaded_by = NULL WHERE uploaded_by IN (${demoUserFilter})`).run(req.user.id);
+      db.prepare(`UPDATE tickets SET created_by = NULL WHERE created_by IN (${demoUserFilter})`).run(req.user.id);
+      db.prepare(`UPDATE tickets SET assigned_by = NULL WHERE assigned_by IN (${demoUserFilter})`).run(req.user.id);
+      db.prepare(`UPDATE ticket_attachments SET uploaded_by = NULL WHERE uploaded_by IN (${demoUserFilter})`).run(req.user.id);
+      db.prepare(`UPDATE ticket_assignment_history SET assigned_by = NULL WHERE assigned_by IN (${demoUserFilter})`).run(req.user.id);
+      db.prepare(`UPDATE audit_logs SET actor_id = NULL WHERE actor_id IN (${demoUserFilter})`).run(req.user.id);
+      db.prepare(`UPDATE config_categories SET created_by = NULL WHERE created_by IN (${demoUserFilter})`).run(req.user.id);
+      db.prepare(`UPDATE config_options SET created_by = NULL WHERE created_by IN (${demoUserFilter})`).run(req.user.id);
+
+      deletedUsers = db.prepare(`
+        DELETE FROM users
+        WHERE is_demo = 1 AND id <> ? AND LOWER(email) LIKE '%@fsms.io'
+          AND id NOT IN (SELECT DISTINCT assigned_engineer_id FROM visits)
+      `).run(req.user.id).changes;
+    }
+
+    const remainingDemoSites = db.prepare('SELECT COUNT(*) as c FROM sites WHERE is_demo = 1').get().c;
+    const remainingDemoClients = db.prepare('SELECT COUNT(*) as c FROM clients WHERE is_demo = 1').get().c;
+
+    if (remainingDemoSites === 0 && remainingDemoClients === 0) {
+      db.prepare(`
+        INSERT INTO system_settings (key, value, updated_by, updated_at)
+        VALUES ('demo_cleared', 'true', ?, datetime('now'))
+        ON CONFLICT(key) DO UPDATE SET value = 'true', updated_by = excluded.updated_by, updated_at = datetime('now')
+      `).run(req.user.full_name || 'Admin');
+    }
+
+    db.exec('COMMIT;');
+
+    logAudit(req.user, 'DEMO_DATA_CLEARED', 'system', 'demo', {
+      include_linked_test_records,
+      include_demo_users,
+      deleted_sites: delSites.changes,
+      deleted_clients: delClients.changes,
+      deleted_users: deletedUsers,
+      remaining_demo_sites: remainingDemoSites,
+      remaining_demo_clients: remainingDemoClients,
+    });
+
+    res.json({
+      ok: true,
+      deleted_sites: delSites.changes,
+      deleted_clients: delClients.changes,
+      deleted_users: deletedUsers,
+      remaining_demo_sites: remainingDemoSites,
+      remaining_demo_clients: remainingDemoClients,
+      requires_force: remainingDemoSites > 0 || remainingDemoClients > 0,
+    });
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    res.status(500).json({ error: err.message || 'Failed to clear demo data' });
+  }
 });
 
 // Serve built React frontend (dist/) in production deployments

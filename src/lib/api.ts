@@ -156,5 +156,14 @@ export const api = {
     }
   ) => request<any>(`/tickets/${ticketId}/assign`, { method: 'POST', body: JSON.stringify(payload) }),
 
-  clearDemoData: () => request<{ ok: boolean }>('/admin/clear-demo', { method: 'POST' }),
+  clearDemoData: (options?: { include_linked_test_records?: boolean; include_demo_users?: boolean }) =>
+    request<{
+      ok: boolean;
+      deleted_sites: number;
+      deleted_clients: number;
+      deleted_users: number;
+      remaining_demo_sites: number;
+      remaining_demo_clients: number;
+      requires_force: boolean;
+    }>('/admin/clear-demo', { method: 'POST', body: JSON.stringify(options || {}) }),
 };

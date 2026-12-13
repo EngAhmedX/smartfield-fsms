@@ -38,6 +38,10 @@ export const AdminPage: React.FC = () => {
 
   const [showUserModal, setShowUserModal] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
+  const [showClearDemoModal, setShowClearDemoModal] = useState(false);
+  const [clearLinkedTest, setClearLinkedTest] = useState(false);
+  const [clearDemoUsers, setClearDemoUsers] = useState(false);
+  const [clearingDemo, setClearingDemo] = useState(false);
 
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -253,14 +257,30 @@ export const AdminPage: React.FC = () => {
     }
   };
 
-  const handleClearDemo = async () => {
-    if (!confirm('Remove all demo clients, sites, and visits from the database?')) return;
+  const handleClearDemo = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    setClearingDemo(true);
     try {
-      await api.clearDemoData();
+      const res = await api.clearDemoData({
+        include_linked_test_records: clearLinkedTest,
+        include_demo_users: clearDemoUsers,
+      });
       await refreshAll();
-      showToast('Demo data cleared', 'info');
+      loadLogs();
+      if (res.requires_force) {
+        setClearLinkedTest(true);
+        showToast(
+          `${res.remaining_demo_clients} demo client(s) / ${res.remaining_demo_sites} demo site(s) are still linked to test visits or tickets. Enable "Also delete linked test visits & tickets" to remove them.`,
+          'info'
+        );
+      } else {
+        setShowClearDemoModal(false);
+        showToast('Demo data cleared successfully');
+      }
     } catch (err: any) {
-      showToast(err.message, 'error');
+      showToast(err.message || 'Failed to clear demo data', 'error');
+    } finally {
+      setClearingDemo(false);
     }
   };
 
@@ -290,7 +310,7 @@ export const AdminPage: React.FC = () => {
         {isAdmin && (
           <div className="flex items-center gap-2">
             <button
-              onClick={handleClearDemo}
+              onClick={() => setShowClearDemoModal(true)}
               className="px-3.5 py-2 rounded-xl border border-amber-300 text-amber-700 dark:text-amber-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" /> Clear Demo Data
@@ -830,6 +850,45 @@ export const AdminPage: React.FC = () => {
           </table>
         </div>
       </div>
+
+      {/* Clear Demo Data Modal */}
+      {showClearDemoModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <form onSubmit={handleClearDemo} className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 w-full max-w-md space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base flex items-center gap-2 text-amber-700 dark:text-amber-300">
+                <Trash2 className="w-4 h-4" /> Clear Demo Data
+              </h3>
+              <button type="button" onClick={() => setShowClearDemoModal(false)} className="cursor-pointer"><X className="w-5 h-5" /></button>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              Demo clients and sites cannot be deleted while test visits or tickets still reference them. Choose what to remove:
+            </p>
+            <div className="space-y-2.5 text-xs">
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-700 cursor-pointer">
+                <input type="checkbox" checked={clearLinkedTest} onChange={(e) => setClearLinkedTest(e.target.checked)} className="mt-0.5" />
+                <div>
+                  <div className="font-semibold">Also delete test visits &amp; tickets linked to demo clients/sites</div>
+                  <div className="text-slate-500">Required if you created visits or tickets under the seeded demo accounts.</div>
+                </div>
+              </label>
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-700 cursor-pointer">
+                <input type="checkbox" checked={clearDemoUsers} onChange={(e) => setClearDemoUsers(e.target.checked)} className="mt-0.5" />
+                <div>
+                  <div className="font-semibold">Also delete demo employee accounts</div>
+                  <div className="text-slate-500">Removes seeded demo managers/engineers while keeping your current logged-in admin account.</div>
+                </div>
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setShowClearDemoModal(false)} className="px-4 py-2 rounded-xl border text-xs cursor-pointer">Cancel</button>
+              <button type="submit" disabled={clearingDemo} className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60">
+                {clearingDemo ? 'Clearing...' : 'Confirm Clear Demo Data'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Create / Edit User Modal */}
       {showUserModal && (

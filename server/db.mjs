@@ -560,7 +560,18 @@ function isoOffset(days, hour = 9, min = 0) {
   return d.toISOString();
 }
 
+function isDemoCleared() {
+  const row = db.prepare("SELECT value FROM system_settings WHERE key = 'demo_cleared'").get();
+  if (!row) return false;
+  try {
+    return JSON.parse(row.value) === true;
+  } catch {
+    return row.value === 'true';
+  }
+}
+
 export function seedDemoData() {
+  if (isDemoCleared()) return;
   const userCount = db.prepare('SELECT COUNT(*) as c FROM users').get().c;
   if (userCount > 0) return;
 
@@ -866,13 +877,14 @@ export function seedDemoData() {
 }
 
 export function seedTicketDemoData() {
+  if (isDemoCleared()) return;
   // Ensure default demo admin exists if primary admin email was customized
   const demoAdminExists = db.prepare("SELECT id FROM users WHERE LOWER(email) = 'admin@fsms.io'").get();
   if (!demoAdminExists) {
     const adminHash = hashPassword('Admin123!');
     db.prepare(`
       INSERT INTO users (id, full_name, email, password_hash, phone, whatsapp_opt_in, job_title, department, role, specialization, is_active, is_demo)
-      VALUES ('u-admin-demo', 'Victoria Vance', 'admin@fsms.io', ?, '+15550100', 1, 'System Administrator', 'IT & Operations', 'admin', 'Both', 1, 1)
+      VALUES ('u-admin-demo', 'Victoria Vance', 'admin@fsms.io', ?, '+15550100', 1, 'System Administrator', 'IT & Operations', 'admin', 'SW and HW', 1, 1)
     `).run(adminHash);
   }
 
@@ -882,7 +894,7 @@ export function seedTicketDemoData() {
     const ccHash = hashPassword('CallCenter123!');
     db.prepare(`
       INSERT INTO users (id, full_name, email, password_hash, phone, whatsapp_opt_in, job_title, department, role, specialization, is_active, is_demo)
-      VALUES ('u-cc-1', 'Maya Patel', 'callcenter@fsms.io', ?, '+15550150', 1, 'Call Center Manager', 'Customer Support Desk', 'call_center', 'Both', 1, 1)
+      VALUES ('u-cc-1', 'Maya Patel', 'callcenter@fsms.io', ?, '+15550150', 1, 'Call Center Manager', 'Customer Support Desk', 'call_center', 'SW and HW', 1, 1)
     `).run(ccHash);
   }
 
