@@ -5,9 +5,11 @@ import { DemoBadge, PriorityBadge, ServiceTypeBadge, TicketStatusBadge } from '.
 import { DynamicSelect } from '../components/ui/DynamicSelect';
 import { TicketFormModal } from '../components/tickets/TicketFormModal';
 import { AssignTicketModal } from '../components/tickets/AssignTicketModal';
+import { BulkImportModal } from '../components/import-export/BulkImportModal';
+import { BulkExportModal } from '../components/import-export/BulkExportModal';
 import type { ServiceType, Ticket, TicketStatus, VisitPriority } from '../types';
 import {
-  Plus, Search, UserPlus, Eye, X, Clock, MapPin, Phone, Link2, History, Paperclip,
+  Plus, Search, UserPlus, Eye, X, Clock, MapPin, Phone, Link2, History, Paperclip, Upload, Download,
 } from 'lucide-react';
 
 export const TicketsPage: React.FC<{ onOpenVisit?: (visitId: string) => void }> = ({ onOpenVisit }) => {
@@ -20,6 +22,8 @@ export const TicketsPage: React.FC<{ onOpenVisit?: (visitId: string) => void }> 
   const [showCreate, setShowCreate] = useState(false);
   const [assigningTicket, setAssigningTicket] = useState<Ticket | null>(null);
   const [inspectTicketId, setInspectTicketId] = useState<string | null>(null);
+  const [showImport, setShowImport] = useState(false);
+  const [showExport, setShowExport] = useState(false);
 
   const inspectTicket = useMemo(
     () => tickets.find((t) => t.id === inspectTicketId) || null,
@@ -76,14 +80,30 @@ export const TicketsPage: React.FC<{ onOpenVisit?: (visitId: string) => void }> 
             Intake customer support tickets, evaluate engineer availability &amp; proximity, and track linked field visits.
           </p>
         </div>
-        {canCreate && (
-          <button
-            onClick={() => setShowCreate(true)}
-            className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold flex items-center gap-2 shadow-sm cursor-pointer"
-          >
-            <Plus className="w-4 h-4" /> New Support Ticket
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {canCreate && (
+            <>
+              <button
+                onClick={() => setShowImport(true)}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5 text-blue-600" /> Import
+              </button>
+              <button
+                onClick={() => setShowExport(true)}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-emerald-600" /> Export
+              </button>
+              <button
+                onClick={() => setShowCreate(true)}
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-2 shadow-sm cursor-pointer"
+              >
+                <Plus className="w-4 h-4" /> New Support Ticket
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Queue Summary */}
@@ -370,6 +390,14 @@ export const TicketsPage: React.FC<{ onOpenVisit?: (visitId: string) => void }> 
             </div>
           </div>
         </div>
+      )}
+      {showImport && <BulkImportModal moduleKey="tickets" onClose={() => setShowImport(false)} />}
+      {showExport && (
+        <BulkExportModal
+          moduleKey="tickets"
+          activeFilters={{ search, status: statusFilter, service_type: serviceFilter, priority: priorityFilter }}
+          onClose={() => setShowExport(false)}
+        />
       )}
     </div>
   );

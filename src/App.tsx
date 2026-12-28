@@ -12,6 +12,8 @@ import { ProfilePage } from './pages/ProfilePage';
 import { TicketsPage } from './pages/TicketsPage';
 import { ScheduleCalendarPage } from './pages/ScheduleCalendarPage';
 import { ConfigurationPage } from './pages/ConfigurationPage';
+import { ProjectsAssetsPage } from './pages/ProjectsAssetsPage';
+import { ImportExportPage } from './pages/ImportExportPage';
 
 const Workspace: React.FC = () => {
   const { user, loading } = useAuth();
@@ -64,7 +66,13 @@ const Workspace: React.FC = () => {
       {activeTab === 'clients' && (user.role === 'admin' || user.role === 'manager' || user.role === 'call_center') && (
         <ClientsSitesPage onOpenVisit={openVisit} />
       )}
+      {activeTab === 'projects_assets' && (user.role === 'admin' || user.role === 'manager') && (
+        <ProjectsAssetsPage />
+      )}
       {activeTab === 'reports' && (user.role === 'admin' || user.role === 'manager') && <ReportsPage />}
+      {activeTab === 'import_export' && (user.role === 'admin' || user.role === 'manager' || user.role === 'call_center') && (
+        <ImportExportPage />
+      )}
       {activeTab === 'config' && user.role === 'admin' && <ConfigurationPage />}
       {activeTab === 'admin' && (user.role === 'admin' || user.role === 'manager') && <AdminPage />}
       {activeTab === 'profile' && <ProfilePage />}

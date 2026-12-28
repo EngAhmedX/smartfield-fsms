@@ -430,3 +430,129 @@ export interface LeaderboardWeights {
   resolved_issues: number;
   on_time_speed: number;
 }
+
+export interface Supplier {
+  id: string;
+  supplier_code: string;
+  name: string;
+  category: string;
+  contact_person: string;
+  phone: string;
+  email: string;
+  address: string;
+  country: string;
+  status: 'Active' | 'Inactive';
+  notes: string;
+  is_demo?: boolean;
+  created_at?: string;
+}
+
+export interface Project {
+  id: string;
+  reference_number: string;
+  name: string;
+  client_id: string;
+  client_name?: string;
+  site_id: string | null;
+  site_name?: string | null;
+  project_manager_id: string | null;
+  manager_name?: string | null;
+  service_type: ServiceType;
+  status: 'Planned' | 'Active' | 'On Hold' | 'Completed' | 'Cancelled';
+  start_date: string;
+  end_date: string;
+  budget: number;
+  description: string;
+  is_demo?: boolean;
+  created_at?: string;
+}
+
+export interface HardwareAsset {
+  id: string;
+  asset_tag: string;
+  serial_number: string;
+  name: string;
+  equipment_type: string;
+  manufacturer: string;
+  model: string;
+  supplier_id: string | null;
+  supplier_name?: string | null;
+  client_id: string | null;
+  client_name?: string | null;
+  site_id: string | null;
+  site_name?: string | null;
+  status: 'In Stock' | 'Deployed' | 'Under Maintenance' | 'Retired';
+  purchase_date: string;
+  warranty_expiry: string;
+  unit_cost: number;
+  notes: string;
+  is_demo?: boolean;
+}
+
+export interface SoftwareLicense {
+  id: string;
+  license_key: string;
+  product_name: string;
+  vendor: string;
+  supplier_id: string | null;
+  supplier_name?: string | null;
+  client_id: string | null;
+  client_name?: string | null;
+  site_id: string | null;
+  site_name?: string | null;
+  license_type: 'Subscription' | 'Perpetual' | 'OEM' | 'Site License';
+  seats_total: number;
+  seats_used: number;
+  status: 'Active' | 'Expiring Soon' | 'Expired' | 'Suspended';
+  purchase_date: string;
+  expiry_date: string;
+  annual_cost: number;
+  notes: string;
+  is_demo?: boolean;
+}
+
+export interface ImportFieldSpec {
+  key: string;
+  label: string;
+  required: boolean;
+  type: string;
+  sample: string;
+  description: string;
+}
+
+export interface ImportModuleMeta {
+  key: string;
+  label: string;
+  dependencyOrder: number;
+  dependencies: string[];
+  uniqueIdentifierLabel: string;
+  allowCreateNew: boolean;
+  description: string;
+  canImport: boolean;
+  canExport: boolean;
+  fields: ImportFieldSpec[];
+}
+
+export interface ImportJob {
+  id: string;
+  idempotency_key: string | null;
+  module_key: string;
+  module_label: string;
+  file_name: string;
+  file_format: string;
+  duplicate_mode: 'skip' | 'update' | 'create_new';
+  status: 'processing' | 'completed' | 'partial' | 'failed';
+  total_rows: number;
+  valid_rows: number;
+  imported_count: number;
+  updated_count: number;
+  skipped_count: number;
+  failed_count: number;
+  progress_pct: number;
+  error_count?: number;
+  error_rows?: { rowNumber: number; raw: Record<string, any>; reasons: string[] }[];
+  created_by_name: string;
+  created_by_role: string;
+  created_at: string;
+  completed_at: string | null;
+}

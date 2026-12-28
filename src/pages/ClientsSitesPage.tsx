@@ -3,15 +3,20 @@ import { useAuth } from '../context/AuthContext';
 import { api } from '../lib/api';
 import { DemoBadge, ServiceTypeBadge, StatusBadge } from '../components/ui/Badges';
 import { DynamicSelect } from '../components/ui/DynamicSelect';
+import { BulkImportModal } from '../components/import-export/BulkImportModal';
+import { BulkExportModal } from '../components/import-export/BulkExportModal';
 import type { Client, ServiceType, Site } from '../types';
-import { Building2, MapPin, Plus, Cpu, Code2, History, X, Phone, Mail } from 'lucide-react';
+import { Building2, MapPin, Plus, Cpu, Code2, History, X, Phone, Mail, Upload, Download } from 'lucide-react';
 
 export const ClientsSitesPage: React.FC<{ onOpenVisit?: (visitId: string) => void }> = ({ onOpenVisit }) => {
-  const { clients, visits, getDefaultOptionName, refreshAll, showToast } = useAuth();
+  const { user, clients, visits, getDefaultOptionName, refreshAll, showToast } = useAuth();
   const [selectedClientId, setSelectedClientId] = useState<string>(clients[0]?.id || '');
   const [selectedSiteId, setSelectedSiteId] = useState<string>('');
   const [showClientModal, setShowClientModal] = useState(false);
   const [showSiteModal, setShowSiteModal] = useState(false);
+  const [importModule, setImportModule] = useState<'clients' | 'sites' | null>(null);
+  const [exportModule, setExportModule] = useState<'clients' | 'sites' | null>(null);
+  const canImportMaster = user?.role === 'admin' || user?.role === 'manager';
 
   // Client Form State
   const [cName, setCName] = useState('');
@@ -102,12 +107,42 @@ export const ClientsSitesPage: React.FC<{ onOpenVisit?: (visitId: string) => voi
           <h2 className="text-xl font-bold tracking-tight">Clients &amp; Sites Directory</h2>
           <p className="text-xs text-slate-500">Manage enterprise accounts, branch sites, installed SW/HW assets, and visit history</p>
         </div>
-        <button
-          onClick={() => setShowClientModal(true)}
-          className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold flex items-center gap-2 cursor-pointer"
-        >
-          <Plus className="w-4 h-4" /> Add Client
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {canImportMaster && (
+            <>
+              <button
+                onClick={() => setImportModule('clients')}
+                className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5 text-blue-600" /> Import Clients
+              </button>
+              <button
+                onClick={() => setImportModule('sites')}
+                className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5 text-blue-600" /> Import Sites
+              </button>
+            </>
+          )}
+          <button
+            onClick={() => setExportModule('clients')}
+            className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5 text-emerald-600" /> Export Clients
+          </button>
+          <button
+            onClick={() => setExportModule('sites')}
+            className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5 text-emerald-600" /> Export Sites
+          </button>
+          <button
+            onClick={() => setShowClientModal(true)}
+            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" /> Add Client
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -340,6 +375,16 @@ export const ClientsSitesPage: React.FC<{ onOpenVisit?: (visitId: string) => voi
             </div>
           </form>
         </div>
+      )}
+      {importModule && (
+        <BulkImportModal moduleKey={importModule} onClose={() => setImportModule(null)} />
+      )}
+      {exportModule && (
+        <BulkExportModal
+          moduleKey={exportModule}
+          activeFilters={exportModule === 'sites' && selectedClient ? { client_id: selectedClient.id } : {}}
+          onClose={() => setExportModule(null)}
+        />
       )}
     </div>
   );

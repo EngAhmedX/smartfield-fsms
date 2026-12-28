@@ -193,4 +193,97 @@ export const api = {
       remaining_demo_clients: number;
       requires_force: boolean;
     }>('/admin/clear-demo', { method: 'POST', body: JSON.stringify(options || {}) }),
+
+  // Projects, Suppliers, Hardware Inventory & Software Licenses
+  getProjects: () => request<any[]>('/projects'),
+  createProject: (data: any) => request<any>('/projects', { method: 'POST', body: JSON.stringify(data) }),
+  updateProject: (id: string, data: any) => request<any>(`/projects/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  getSuppliers: () => request<any[]>('/suppliers'),
+  createSupplier: (data: any) => request<any>('/suppliers', { method: 'POST', body: JSON.stringify(data) }),
+  updateSupplier: (id: string, data: any) => request<any>(`/suppliers/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  getHardwareInventory: () => request<any[]>('/hardware-inventory'),
+  createHardwareAsset: (data: any) => request<any>('/hardware-inventory', { method: 'POST', body: JSON.stringify(data) }),
+  updateHardwareAsset: (id: string, data: any) => request<any>(`/hardware-inventory/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  getSoftwareLicenses: () => request<any[]>('/software-licenses'),
+  createSoftwareLicense: (data: any) => request<any>('/software-licenses', { method: 'POST', body: JSON.stringify(data) }),
+  updateSoftwareLicense: (id: string, data: any) => request<any>(`/software-licenses/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+
+  // Bulk Data Import & Export
+  getImportModules: () => request<any[]>('/import/modules'),
+  downloadImportTemplate: async (moduleKey: string) => {
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/import/${moduleKey}/template`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error('Failed to download template');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `SmartField_${moduleKey}_Template.xlsx`;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
+  parseImportFile: (moduleKey: string, file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request<any>(`/import/${moduleKey}/parse`, { method: 'POST', body: fd });
+  },
+  validateImport: (
+    moduleKey: string,
+    payload: { uploadToken?: string; rows?: any[]; mapping: Record<string, string>; duplicateMode: 'skip' | 'update' | 'create_new' }
+  ) => request<any>(`/import/${moduleKey}/validate`, { method: 'POST', body: JSON.stringify(payload) }),
+  executeImport: (
+    moduleKey: string,
+    payload: {
+      uploadToken?: string;
+      rows?: any[];
+      fileName?: string;
+      fileFormat?: string;
+      mapping: Record<string, string>;
+      duplicateMode: 'skip' | 'update' | 'create_new';
+      idempotencyKey: string;
+    }
+  ) => request<{ deduplicated: boolean; job: any }>(`/import/${moduleKey}/execute`, { method: 'POST', body: JSON.stringify(payload) }),
+  getImportJobs: () => request<any[]>('/import/jobs'),
+  getImportJob: (jobId: string) => request<any>(`/import/jobs/${jobId}`),
+  downloadFailedImportExcel: async (jobId: string, moduleKey: string) => {
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/import/jobs/${jobId}/failed-excel`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error('Failed to download failed records');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Failed_Records_${moduleKey}_${jobId}.xlsx`;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
+  exportModuleData: async (
+    moduleKey: string,
+    payload: { filters?: Record<string, any>; columns?: string[]; format: 'xlsx' | 'csv' }
+  ) => {
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/export/${moduleKey}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: 'Export failed' }));
+      throw new Error(err.error || 'Export failed');
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `SmartField_${moduleKey}_${new Date().toISOString().slice(0, 10)}.${payload.format}`;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
 };

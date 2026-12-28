@@ -4,10 +4,12 @@ import { api } from '../lib/api';
 import { extractPaletteFromImage } from '../lib/colorExtractor';
 import { RoleBadge, ServiceTypeBadge } from '../components/ui/Badges';
 import { DynamicSelect } from '../components/ui/DynamicSelect';
+import { BulkImportModal } from '../components/import-export/BulkImportModal';
+import { BulkExportModal } from '../components/import-export/BulkExportModal';
 import type { AuditLog, BrandConfig, ServiceType, User, UserRole, WhatsAppConfig, WhatsAppLog } from '../types';
 import {
   Users, Shield, Sliders, Trash2, Plus, X, Edit3, MessageSquare,
-  Send, RefreshCw, ExternalLink, CheckCircle2, Phone, Palette, Upload, RotateCcw,
+  Send, RefreshCw, ExternalLink, CheckCircle2, Phone, Palette, Upload, Download, RotateCcw,
 } from 'lucide-react';
 
 const DEFAULT_WA_CONFIG: WhatsAppConfig = {
@@ -42,6 +44,8 @@ export const AdminPage: React.FC = () => {
   const [clearLinkedTest, setClearLinkedTest] = useState(false);
   const [clearDemoUsers, setClearDemoUsers] = useState(false);
   const [clearingDemo, setClearingDemo] = useState(false);
+  const [showImportEngineers, setShowImportEngineers] = useState(false);
+  const [showExportEngineers, setShowExportEngineers] = useState(false);
 
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -307,22 +311,36 @@ export const AdminPage: React.FC = () => {
             Manage employee profiles, Meta WhatsApp Cloud API integration, leaderboard criteria, and audit trail
           </p>
         </div>
-        {isAdmin && (
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setShowClearDemoModal(true)}
-              className="px-3.5 py-2 rounded-xl border border-amber-300 text-amber-700 dark:text-amber-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" /> Clear Demo Data
-            </button>
-            <button
-              onClick={openCreateModal}
-              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" /> Add Employee
-            </button>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setShowExportEngineers(true)}
+            className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5 text-emerald-600" /> Export Employees
+          </button>
+          {isAdmin && (
+            <>
+              <button
+                onClick={() => setShowImportEngineers(true)}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5 text-blue-600" /> Import Employees
+              </button>
+              <button
+                onClick={() => setShowClearDemoModal(true)}
+                className="px-3.5 py-2 rounded-xl border border-amber-300 text-amber-700 dark:text-amber-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Clear Demo Data
+              </button>
+              <button
+                onClick={openCreateModal}
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" /> Add Employee
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Users Table */}
@@ -944,6 +962,12 @@ export const AdminPage: React.FC = () => {
             </div>
           </form>
         </div>
+      )}
+      {showImportEngineers && (
+        <BulkImportModal moduleKey="engineers" onClose={() => setShowImportEngineers(false)} />
+      )}
+      {showExportEngineers && (
+        <BulkExportModal moduleKey="engineers" onClose={() => setShowExportEngineers(false)} />
       )}
     </div>
   );

@@ -330,6 +330,109 @@ export function initSchema() {
       details TEXT DEFAULT '{}',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS suppliers (
+      id TEXT PRIMARY KEY,
+      supplier_code TEXT UNIQUE,
+      name TEXT NOT NULL,
+      category TEXT DEFAULT 'Hardware & Peripherals',
+      contact_person TEXT DEFAULT '',
+      phone TEXT DEFAULT '',
+      email TEXT DEFAULT '',
+      address TEXT DEFAULT '',
+      country TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'Active',
+      notes TEXT DEFAULT '',
+      is_demo INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS projects (
+      id TEXT PRIMARY KEY,
+      reference_number TEXT UNIQUE NOT NULL,
+      name TEXT NOT NULL,
+      client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE RESTRICT,
+      site_id TEXT REFERENCES sites(id) ON DELETE SET NULL,
+      project_manager_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+      service_type TEXT NOT NULL DEFAULT 'SW and HW',
+      status TEXT NOT NULL DEFAULT 'Active',
+      start_date TEXT DEFAULT '',
+      end_date TEXT DEFAULT '',
+      budget REAL NOT NULL DEFAULT 0,
+      description TEXT DEFAULT '',
+      is_demo INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS hardware_inventory (
+      id TEXT PRIMARY KEY,
+      asset_tag TEXT UNIQUE NOT NULL,
+      serial_number TEXT DEFAULT '',
+      name TEXT NOT NULL,
+      equipment_type TEXT DEFAULT 'Rack Server',
+      manufacturer TEXT DEFAULT '',
+      model TEXT DEFAULT '',
+      supplier_id TEXT REFERENCES suppliers(id) ON DELETE SET NULL,
+      client_id TEXT REFERENCES clients(id) ON DELETE SET NULL,
+      site_id TEXT REFERENCES sites(id) ON DELETE SET NULL,
+      status TEXT NOT NULL DEFAULT 'In Stock',
+      purchase_date TEXT DEFAULT '',
+      warranty_expiry TEXT DEFAULT '',
+      unit_cost REAL NOT NULL DEFAULT 0,
+      notes TEXT DEFAULT '',
+      is_demo INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS software_licenses (
+      id TEXT PRIMARY KEY,
+      license_key TEXT UNIQUE NOT NULL,
+      product_name TEXT NOT NULL,
+      vendor TEXT DEFAULT '',
+      supplier_id TEXT REFERENCES suppliers(id) ON DELETE SET NULL,
+      client_id TEXT REFERENCES clients(id) ON DELETE SET NULL,
+      site_id TEXT REFERENCES sites(id) ON DELETE SET NULL,
+      license_type TEXT NOT NULL DEFAULT 'Subscription',
+      seats_total INTEGER NOT NULL DEFAULT 1,
+      seats_used INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'Active',
+      purchase_date TEXT DEFAULT '',
+      expiry_date TEXT DEFAULT '',
+      annual_cost REAL NOT NULL DEFAULT 0,
+      notes TEXT DEFAULT '',
+      is_demo INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS import_jobs (
+      id TEXT PRIMARY KEY,
+      idempotency_key TEXT UNIQUE,
+      module_key TEXT NOT NULL,
+      module_label TEXT NOT NULL,
+      file_name TEXT NOT NULL,
+      file_format TEXT NOT NULL,
+      duplicate_mode TEXT NOT NULL DEFAULT 'skip',
+      status TEXT NOT NULL DEFAULT 'processing',
+      total_rows INTEGER NOT NULL DEFAULT 0,
+      valid_rows INTEGER NOT NULL DEFAULT 0,
+      imported_count INTEGER NOT NULL DEFAULT 0,
+      updated_count INTEGER NOT NULL DEFAULT 0,
+      skipped_count INTEGER NOT NULL DEFAULT 0,
+      failed_count INTEGER NOT NULL DEFAULT 0,
+      progress_pct INTEGER NOT NULL DEFAULT 0,
+      column_mapping TEXT DEFAULT '{}',
+      error_rows TEXT DEFAULT '[]',
+      summary TEXT DEFAULT '{}',
+      created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+      created_by_name TEXT NOT NULL,
+      created_by_role TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      completed_at TEXT
+    );
   `);
 
   // Relax rigid CHECK constraints on visits & tickets so dynamic admin options work
@@ -540,6 +643,23 @@ export function initSchema() {
   }
   if (!userCols.includes('avatar_url')) {
     db.exec("ALTER TABLE users ADD COLUMN avatar_url TEXT DEFAULT '';");
+  }
+  if (!userCols.includes('employee_code')) {
+    db.exec("ALTER TABLE users ADD COLUMN employee_code TEXT DEFAULT '';");
+  }
+  const clientCols = db.prepare('PRAGMA table_info(clients)').all().map((c) => c.name);
+  if (!clientCols.includes('customer_code')) {
+    db.exec("ALTER TABLE clients ADD COLUMN customer_code TEXT DEFAULT '';");
+  }
+  if (!siteCols.includes('site_code')) {
+    db.exec("ALTER TABLE sites ADD COLUMN site_code TEXT DEFAULT '';");
+  }
+  if (!visitCols.includes('project_id')) {
+    db.exec('ALTER TABLE visits ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE SET NULL;');
+  }
+  const ticketCols = db.prepare('PRAGMA table_info(tickets)').all().map((c) => c.name);
+  if (!ticketCols.includes('project_id')) {
+    db.exec('ALTER TABLE tickets ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE SET NULL;');
   }
 
   seedConfigMasterData();
@@ -1128,4 +1248,59 @@ export function seedTicketDemoData() {
     'tah-2', 't-2004', 'v-1001', 'u-eng-1', 'Alex Rivera', 'u-mgr-1', 'Daniel Mercer',
     'ASSIGNED', 'Assigned for CoreLedger cluster & Nexus firmware.', 0, '', 15, 4.1
   );
+}
+
+export function seedMasterOpsDemoData() {
+  if (isDemoCleared()) return;
+  const supCount = db.prepare('SELECT COUNT(*) as c FROM suppliers').get().c;
+  if (supCount === 0) {
+    const insertSup = db.prepare(`
+      INSERT INTO suppliers (id, supplier_code, name, category, contact_person, phone, email, address, country, status, notes, is_demo)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', ?, 1)
+    `);
+    insertSup.run('sup-1', 'SUP-001', 'Dell Technologies Enterprise', 'Server & Storage Hardware', 'Rachel Lin', '+1-555-7001', 'enterprise@dell-partner.io', '1 Dell Way, Round Rock, TX', 'USA', 'Primary PowerEdge & networking supplier');
+    insertSup.run('sup-2', 'SUP-002', 'Cisco Systems Distribution', 'Network & Security Appliances', 'Mark Davis', '+1-555-7002', 'orders@cisco-dist.io', '170 West Tasman Dr, San Jose, CA', 'USA', 'Nexus switches & FortiGate firewalls');
+    insertSup.run('sup-3', 'SUP-003', 'Schneider Electric Power', 'UPS & Industrial Power', 'Omar Farouk', '+20-100-555-7003', 'power@schneider-partner.io', 'Smart Village, Giza', 'Egypt', 'Industrial UPS & rack PDU batteries');
+  }
+
+  const projCount = db.prepare('SELECT COUNT(*) as c FROM projects').get().c;
+  const hasC1 = db.prepare("SELECT id FROM clients WHERE id = 'c-1'").get();
+  if (projCount === 0 && hasC1) {
+    const insertProj = db.prepare(`
+      INSERT INTO projects (id, reference_number, name, client_id, site_id, project_manager_id, service_type, status, start_date, end_date, budget, description, is_demo)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+    `);
+    insertProj.run('proj-1', 'PRJ-2026-001', 'CoreLedger High-Availability Rollout', 'c-1', 's-1', 'u-mgr-1', 'SW and HW', 'Active', dateOffset(-45), dateOffset(45), 48000, 'Annual core banking server & cluster upgrade across HQ and branches.');
+    insertProj.run('proj-2', 'PRJ-2026-002', 'Hospital LIMS & PACS Expansion', 'c-2', 's-3', 'u-mgr-1', 'SW and HW', 'Active', dateOffset(-30), dateOffset(60), 32500, 'Radiology DICOM gateway & lab thermal printer fleet deployment.');
+    db.prepare("UPDATE visits SET project_id = 'proj-1' WHERE id IN ('v-1001', 'v-1014')").run();
+    db.prepare("UPDATE visits SET project_id = 'proj-2' WHERE id IN ('v-1003', 'v-1010')").run();
+  }
+
+  const hwCount = db.prepare('SELECT COUNT(*) as c FROM hardware_inventory').get().c;
+  if (hwCount === 0) {
+    const insertHw = db.prepare(`
+      INSERT INTO hardware_inventory (id, asset_tag, serial_number, name, equipment_type, manufacturer, model, supplier_id, client_id, site_id, status, purchase_date, warranty_expiry, unit_cost, notes, is_demo)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+    `);
+    insertHw.run('hw-1', 'HW-AST-001', 'SN-DEL-99102', 'Dell PowerEdge R750 Node', 'Rack Server', 'Dell', 'R750xs', 'sup-1', hasC1 ? 'c-1' : null, hasC1 ? 's-1' : null, 'Deployed', dateOffset(-120), dateOffset(900), 6400, 'Production banking node #1');
+    insertHw.run('hw-2', 'HW-AST-002', 'SN-CSC-44821', 'Cisco Nexus 93180YC Switch', 'Network Switch / Firewall', 'Cisco', 'N9K-C93180YC', 'sup-2', hasC1 ? 'c-1' : null, hasC1 ? 's-1' : null, 'Deployed', dateOffset(-90), dateOffset(800), 4200, 'Core switch TOR');
+    insertHw.run('hw-3', 'HW-AST-003', 'SN-APC-30119', 'APC Smart-UPS 10kVA Online', 'Industrial UPS', 'Schneider Electric', 'SRT10KXLI', 'sup-3', null, null, 'In Stock', dateOffset(-20), dateOffset(1050), 3150, 'Ready at SmartField central warehouse');
+  }
+
+  const licCount = db.prepare('SELECT COUNT(*) as c FROM software_licenses').get().c;
+  if (licCount === 0) {
+    const insertLic = db.prepare(`
+      INSERT INTO software_licenses (id, license_key, product_name, vendor, supplier_id, client_id, site_id, license_type, seats_total, seats_used, status, purchase_date, expiry_date, annual_cost, notes, is_demo)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+    `);
+    insertLic.run('lic-1', 'LIC-CORE-2026-001', 'CoreLedger v4 Enterprise', 'Smart Scientific Solutions 3S', 'sup-1', hasC1 ? 'c-1' : null, hasC1 ? 's-1' : null, 'Subscription', 50, 42, 'Active', dateOffset(-90), dateOffset(275), 12000, 'Annual support & failover cluster license');
+    insertLic.run('lic-2', 'LIC-LAB-2026-002', 'LabOS LIMS 8.0 Suite', 'MedSoft Systems', 'sup-2', null, null, 'Site License', 25, 18, 'Active', dateOffset(-60), dateOffset(305), 8500, 'Standard laboratory suite pool');
+  }
+
+  // Ensure demo users/clients/sites have unique codes for duplicate detection examples
+  db.exec(`
+    UPDATE users SET employee_code = COALESCE(NULLIF(employee_code, ''), 'EMP-' || SUBSTR(id, 3)) WHERE is_demo = 1 AND (employee_code IS NULL OR employee_code = '');
+    UPDATE clients SET customer_code = COALESCE(NULLIF(customer_code, ''), 'CUST-' || UPPER(id)) WHERE is_demo = 1 AND (customer_code IS NULL OR customer_code = '');
+    UPDATE sites SET site_code = COALESCE(NULLIF(site_code, ''), 'SITE-' || UPPER(id)) WHERE is_demo = 1 AND (site_code IS NULL OR site_code = '');
+  `);
 }

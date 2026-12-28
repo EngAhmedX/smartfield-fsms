@@ -4,8 +4,10 @@ import { DemoBadge, PriorityBadge, ServiceTypeBadge, SettlementStatusBadge, Stat
 import { DynamicSelect } from '../components/ui/DynamicSelect';
 import { VisitFormModal } from '../components/visits/VisitFormModal';
 import { VisitDetailModal } from '../components/visits/VisitDetailModal';
+import { BulkImportModal } from '../components/import-export/BulkImportModal';
+import { BulkExportModal } from '../components/import-export/BulkExportModal';
 import type { ServiceType, Visit, VisitPriority, VisitStatus } from '../types';
-import { Plus, Search, ArrowUpDown, Eye, Edit3, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Plus, Search, ArrowUpDown, Eye, Edit3, ChevronLeft, ChevronRight, Upload, Download } from 'lucide-react';
 
 export const VisitsPage: React.FC<{ initialVisitId?: string | null; onClearInitialVisit?: () => void }> = ({
   initialVisitId,
@@ -24,6 +26,8 @@ export const VisitsPage: React.FC<{ initialVisitId?: string | null; onClearIniti
   const [showCreate, setShowCreate] = useState(false);
   const [editingVisit, setEditingVisit] = useState<Visit | null>(null);
   const [selectedVisitId, setSelectedVisitId] = useState<string | null>(initialVisitId || null);
+  const [showImport, setShowImport] = useState(false);
+  const [showExport, setShowExport] = useState(false);
 
   const selectedVisit = useMemo(
     () => visits.find((v) => v.id === selectedVisitId) || null,
@@ -71,14 +75,30 @@ export const VisitsPage: React.FC<{ initialVisitId?: string | null; onClearIniti
           <h2 className="text-xl font-bold tracking-tight">Visit Management</h2>
           <p className="text-xs text-slate-500">Schedule, dispatch, and monitor SW, HW, and Combined field visits</p>
         </div>
-        {canCreate && (
+        <div className="flex flex-wrap items-center gap-2">
+          {canCreate && (
+            <button
+              onClick={() => setShowImport(true)}
+              className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5 text-blue-600" /> Import
+            </button>
+          )}
           <button
-            onClick={() => setShowCreate(true)}
-            className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold flex items-center gap-2 shadow-sm cursor-pointer"
+            onClick={() => setShowExport(true)}
+            className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
           >
-            <Plus className="w-4 h-4" /> New Field Visit
+            <Download className="w-3.5 h-3.5 text-emerald-600" /> Export
           </button>
-        )}
+          {canCreate && (
+            <button
+              onClick={() => setShowCreate(true)}
+              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-2 shadow-sm cursor-pointer"
+            >
+              <Plus className="w-4 h-4" /> New Field Visit
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Filters */}
@@ -246,6 +266,14 @@ export const VisitsPage: React.FC<{ initialVisitId?: string | null; onClearIniti
             setSelectedVisitId(null);
             onClearInitialVisit?.();
           }}
+        />
+      )}
+      {showImport && <BulkImportModal moduleKey="visits" onClose={() => setShowImport(false)} />}
+      {showExport && (
+        <BulkExportModal
+          moduleKey="visits"
+          activeFilters={{ search, status: statusFilter, service_type: serviceFilter, priority: priorityFilter }}
+          onClose={() => setShowExport(false)}
         />
       )}
     </div>

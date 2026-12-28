@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { api, getToken, setToken } from '../lib/api';
-import type { BrandConfig, Client, ConfigCategory, ConfigOption, LeaderboardWeights, NotificationItem, Ticket, User, Visit, WhatsAppConfig } from '../types';
+import type { BrandConfig, Client, ConfigCategory, ConfigOption, ImportModuleMeta, LeaderboardWeights, NotificationItem, Project, Ticket, User, Visit, WhatsAppConfig } from '../types';
 
 const DEFAULT_BRAND: BrandConfig = {
   company_name: 'Smart Scientific Solutions 3S',
@@ -28,6 +28,8 @@ interface AuthContextValue {
   weights: LeaderboardWeights;
   whatsappConfig: WhatsAppConfig | null;
   configCategories: ConfigCategory[];
+  importModules: ImportModuleMeta[];
+  projects: Project[];
   getCategoryOptions: (categoryCode: string, includeInactiveForValue?: string | null) => ConfigOption[];
   getDefaultOptionName: (categoryCode: string, fallback?: string) => string;
   brand: BrandConfig;
@@ -57,6 +59,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
   const [whatsappConfig, setWhatsappConfig] = useState<WhatsAppConfig | null>(null);
   const [configCategories, setConfigCategories] = useState<ConfigCategory[]>([]);
+  const [importModules, setImportModules] = useState<ImportModuleMeta[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
   const [brand, setBrand] = useState<BrandConfig>(DEFAULT_BRAND);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
 
@@ -93,7 +97,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const refreshAll = useCallback(async () => {
     if (!getToken()) return;
     try {
-      const [v, t, c, u, n, s, cfg] = await Promise.all([
+      const [v, t, c, u, n, s, cfg, impMods, prjs] = await Promise.all([
         api.getVisits(),
         api.getTickets(),
         api.getClients(),
@@ -101,6 +105,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         api.getNotifications(),
         api.getSettings(),
         api.getConfigCategories(),
+        api.getImportModules().catch(() => []),
+        api.getProjects().catch(() => []),
       ]);
       setVisits(v);
       setTickets(t);
@@ -108,6 +114,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUsers(u);
       setNotifications(n);
       setConfigCategories(cfg);
+      setImportModules(impMods);
+      setProjects(prjs);
       if (s?.leaderboard_weights) setWeights(s.leaderboard_weights);
       if (s?.whatsapp_config) setWhatsappConfig(s.whatsapp_config);
     } catch (err) {
@@ -188,6 +196,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         weights,
         whatsappConfig,
         configCategories,
+        importModules,
+        projects,
         getCategoryOptions,
         getDefaultOptionName,
         brand,

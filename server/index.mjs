@@ -5,13 +5,29 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { db, initSchema, seedDemoData, seedTicketDemoData, hashPassword, verifyPassword, uploadsDir } from './db.mjs';
+import { db, initSchema, seedDemoData, seedTicketDemoData, seedMasterOpsDemoData, hashPassword, verifyPassword, uploadsDir } from './db.mjs';
 import { dispatchWhatsAppEvent, sendTestWhatsAppMessage, resendWhatsAppLog, normalizeE164, isValidE164 } from './whatsapp.mjs';
 import { computeEngineerAvailability, addHoursToTime } from './scheduler.mjs';
+import {
+  getModuleDef,
+  canUserImportModule,
+  canUserExportModule,
+  getPublicModuleMetadata,
+  buildTemplateWorkbookBuffer,
+  parseUploadedSpreadsheet,
+  autoMapColumns,
+  getCachedUpload,
+  validateImportRows,
+  startImportJob,
+  formatJobRow,
+  buildFailedRowsWorkbookBuffer,
+  buildExportFile,
+} from './bulkImport.mjs';
 
 initSchema();
 seedDemoData();
 seedTicketDemoData();
+seedMasterOpsDemoData();
 
 const app = express();
 const PORT = Number(process.env.PORT || 4000);
@@ -156,6 +172,10 @@ const storage = multer.diskStorage({
 const upload = multer({
   storage,
   limits: { fileSize: 15 * 1024 * 1024 },
+});
+const uploadMemory = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 20 * 1024 * 1024 },
 });
 
 app.use('/api/uploads', express.static(uploadsDir));
@@ -592,8 +612,10 @@ function hydrateVisits(rows) {
 function getHydratedVisitById(visitId) {
   const row = db.prepare(`
     SELECT v.*, c.name as client_name, s.name as site_name, s.address as site_address,
-           s.contact_person, s.contact_phone, u.full_name as engineer_name, u.specialization as engineer_specialization
+           s.contact_person, s.contact_phone, u.full_name as engineer_name, u.specialization as engineer_specialization,
+           p.reference_number as project_reference, p.name as project_name
     FROM visits v JOIN clients c ON v.client_id = c.id JOIN sites s ON v.site_id = s.id JOIN users u ON v.assigned_engineer_id = u.id
+    LEFT JOIN projects p ON v.project_id = p.id
     WHERE v.id = ?
   `).get(visitId);
   return row ? hydrateVisits([row])[0] : null;
@@ -604,11 +626,13 @@ app.get('/api/visits', requireAuth, (req, res) => {
     SELECT v.*,
       c.name as client_name,
       s.name as site_name, s.address as site_address, s.contact_person, s.contact_phone,
-      u.full_name as engineer_name, u.specialization as engineer_specialization
+      u.full_name as engineer_name, u.specialization as engineer_specialization,
+      p.reference_number as project_reference, p.name as project_name
     FROM visits v
     JOIN clients c ON v.client_id = c.id
     JOIN sites s ON v.site_id = s.id
     JOIN users u ON v.assigned_engineer_id = u.id
+    LEFT JOIN projects p ON v.project_id = p.id
   `;
   const params = [];
   if (req.user.role === 'engineer') {
@@ -2059,6 +2083,10 @@ app.post('/api/admin/clear-demo', requireAuth, requireRole('admin'), (req, res) 
            ${include_demo_users ? 'OR assigned_engineer_id IN (SELECT id FROM users WHERE is_demo = 1 AND id <> ?)' : ''}
       `).run(...(include_demo_users ? [req.user.id] : []));
     } else {
+      db.prepare('DELETE FROM hardware_inventory WHERE is_demo = 1').run();
+      db.prepare('DELETE FROM software_licenses WHERE is_demo = 1').run();
+      db.prepare('DELETE FROM projects WHERE is_demo = 1').run();
+      db.prepare('DELETE FROM suppliers WHERE is_demo = 1').run();
       db.prepare('DELETE FROM visit_expenses WHERE is_demo = 1').run();
       db.prepare('DELETE FROM visit_cash_custody WHERE is_demo = 1').run();
       db.prepare('UPDATE visits SET ticket_id = NULL WHERE ticket_id IN (SELECT id FROM tickets WHERE is_demo = 1)').run();
@@ -2073,6 +2101,7 @@ app.post('/api/admin/clear-demo', requireAuth, requireRole('admin'), (req, res) 
       WHERE is_demo = 1
         AND id NOT IN (SELECT DISTINCT site_id FROM visits)
         AND id NOT IN (SELECT DISTINCT site_id FROM tickets)
+        AND id NOT IN (SELECT DISTINCT site_id FROM projects WHERE site_id IS NOT NULL)
     `).run();
 
     const delClients = db.prepare(`
@@ -2081,6 +2110,7 @@ app.post('/api/admin/clear-demo', requireAuth, requireRole('admin'), (req, res) 
         AND id NOT IN (SELECT DISTINCT client_id FROM sites)
         AND id NOT IN (SELECT DISTINCT client_id FROM visits)
         AND id NOT IN (SELECT DISTINCT client_id FROM tickets)
+        AND id NOT IN (SELECT DISTINCT client_id FROM projects)
     `).run();
 
     let deletedUsers = 0;
@@ -2103,6 +2133,8 @@ app.post('/api/admin/clear-demo', requireAuth, requireRole('admin'), (req, res) 
       db.prepare(`UPDATE audit_logs SET actor_id = NULL WHERE actor_id IN (${demoUserFilter})`).run(req.user.id);
       db.prepare(`UPDATE config_categories SET created_by = NULL WHERE created_by IN (${demoUserFilter})`).run(req.user.id);
       db.prepare(`UPDATE config_options SET created_by = NULL WHERE created_by IN (${demoUserFilter})`).run(req.user.id);
+      db.prepare(`UPDATE projects SET project_manager_id = NULL WHERE project_manager_id IN (${demoUserFilter})`).run(req.user.id);
+      db.prepare(`UPDATE import_jobs SET created_by = NULL WHERE created_by IN (${demoUserFilter})`).run(req.user.id);
 
       deletedUsers = db.prepare(`
         DELETE FROM users
@@ -2146,6 +2178,365 @@ app.post('/api/admin/clear-demo', requireAuth, requireRole('admin'), (req, res) 
   } catch (err) {
     db.exec('ROLLBACK;');
     res.status(500).json({ error: err.message || 'Failed to clear demo data' });
+  }
+});
+
+// ================= PROJECTS, SUPPLIERS, HARDWARE INVENTORY & SOFTWARE LICENSES =================
+app.get('/api/projects', requireAuth, (_req, res) => {
+  const rows = db.prepare(`
+    SELECT p.*, c.name as client_name, s.name as site_name, u.full_name as manager_name
+    FROM projects p
+    JOIN clients c ON p.client_id = c.id
+    LEFT JOIN sites s ON p.site_id = s.id
+    LEFT JOIN users u ON p.project_manager_id = u.id
+    ORDER BY p.created_at DESC
+  `).all();
+  res.json(rows.map((r) => ({ ...r, is_demo: Boolean(r.is_demo) })));
+});
+
+app.post('/api/projects', requireAuth, requireRole('admin', 'manager'), (req, res) => {
+  const { reference_number, name, client_id, site_id, project_manager_id, service_type, status, start_date, end_date, budget, description } = req.body || {};
+  if (!name?.trim() || !client_id) return res.status(400).json({ error: 'Project name and client are required.' });
+  const ref = (reference_number || nextReferenceNumber('projects', 'PRJ', 101)).trim();
+  if (db.prepare('SELECT id FROM projects WHERE LOWER(reference_number) = LOWER(?)').get(ref)) {
+    return res.status(409).json({ error: 'Project reference number already exists.' });
+  }
+  const id = `prj-${crypto.randomUUID().slice(0, 8)}`;
+  db.prepare(`
+    INSERT INTO projects (id, reference_number, name, client_id, site_id, project_manager_id, service_type, status, start_date, end_date, budget, description, is_demo)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+  `).run(id, ref, name.trim(), client_id, site_id || null, project_manager_id || null, service_type || 'SW and HW', status || 'Active', start_date || '', end_date || '', Number(budget || 0), description || '');
+  logAudit(req.user, 'PROJECT_CREATED', 'project', id, { reference_number: ref, name: name.trim() });
+  const created = db.prepare(`
+    SELECT p.*, c.name as client_name, s.name as site_name, u.full_name as manager_name
+    FROM projects p JOIN clients c ON p.client_id = c.id LEFT JOIN sites s ON p.site_id = s.id LEFT JOIN users u ON p.project_manager_id = u.id
+    WHERE p.id = ?
+  `).get(id);
+  res.status(201).json({ ...created, is_demo: Boolean(created.is_demo) });
+});
+
+app.patch('/api/projects/:id', requireAuth, requireRole('admin', 'manager'), (req, res) => {
+  const { id } = req.params;
+  const ex = db.prepare('SELECT * FROM projects WHERE id = ?').get(id);
+  if (!ex) return res.status(404).json({ error: 'Project not found' });
+  const { name, client_id, site_id, project_manager_id, service_type, status, start_date, end_date, budget, description } = req.body || {};
+  db.prepare(`
+    UPDATE projects SET name=?, client_id=?, site_id=?, project_manager_id=?, service_type=?, status=?, start_date=?, end_date=?, budget=?, description=?, updated_at=datetime('now')
+    WHERE id=?
+  `).run(
+    name ?? ex.name, client_id ?? ex.client_id, site_id !== undefined ? (site_id || null) : ex.site_id,
+    project_manager_id !== undefined ? (project_manager_id || null) : ex.project_manager_id,
+    service_type ?? ex.service_type, status ?? ex.status, start_date ?? ex.start_date, end_date ?? ex.end_date,
+    budget !== undefined ? Number(budget || 0) : ex.budget, description ?? ex.description, id
+  );
+  logAudit(req.user, 'PROJECT_UPDATED', 'project', id, { status: status ?? ex.status });
+  const updated = db.prepare(`
+    SELECT p.*, c.name as client_name, s.name as site_name, u.full_name as manager_name
+    FROM projects p JOIN clients c ON p.client_id = c.id LEFT JOIN sites s ON p.site_id = s.id LEFT JOIN users u ON p.project_manager_id = u.id
+    WHERE p.id = ?
+  `).get(id);
+  res.json({ ...updated, is_demo: Boolean(updated.is_demo) });
+});
+
+app.get('/api/suppliers', requireAuth, (_req, res) => {
+  const rows = db.prepare('SELECT * FROM suppliers ORDER BY name ASC').all();
+  res.json(rows.map((r) => ({ ...r, is_demo: Boolean(r.is_demo) })));
+});
+
+app.post('/api/suppliers', requireAuth, requireRole('admin', 'manager'), (req, res) => {
+  const { supplier_code, name, category, contact_person, phone, email, address, country, status, notes } = req.body || {};
+  if (!name?.trim()) return res.status(400).json({ error: 'Supplier name is required.' });
+  const id = `sup-${crypto.randomUUID().slice(0, 8)}`;
+  const code = (supplier_code || `SUP-${id.slice(4, 8).toUpperCase()}`).trim();
+  if (db.prepare('SELECT id FROM suppliers WHERE LOWER(supplier_code) = LOWER(?)').get(code)) {
+    return res.status(409).json({ error: 'Supplier code already exists.' });
+  }
+  db.prepare(`
+    INSERT INTO suppliers (id, supplier_code, name, category, contact_person, phone, email, address, country, status, notes, is_demo)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+  `).run(id, code, name.trim(), category || 'Hardware & Peripherals', contact_person || '', phone || '', email || '', address || '', country || '', status || 'Active', notes || '');
+  logAudit(req.user, 'SUPPLIER_CREATED', 'supplier', id, { supplier_code: code, name: name.trim() });
+  const created = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
+  res.status(201).json({ ...created, is_demo: Boolean(created.is_demo) });
+});
+
+app.patch('/api/suppliers/:id', requireAuth, requireRole('admin', 'manager'), (req, res) => {
+  const { id } = req.params;
+  const ex = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
+  if (!ex) return res.status(404).json({ error: 'Supplier not found' });
+  const { name, category, contact_person, phone, email, address, country, status, notes } = req.body || {};
+  db.prepare(`
+    UPDATE suppliers SET name=?, category=?, contact_person=?, phone=?, email=?, address=?, country=?, status=?, notes=?, updated_at=datetime('now')
+    WHERE id=?
+  `).run(name ?? ex.name, category ?? ex.category, contact_person ?? ex.contact_person, phone ?? ex.phone, email ?? ex.email, address ?? ex.address, country ?? ex.country, status ?? ex.status, notes ?? ex.notes, id);
+  const updated = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
+  res.json({ ...updated, is_demo: Boolean(updated.is_demo) });
+});
+
+app.get('/api/hardware-inventory', requireAuth, (_req, res) => {
+  const rows = db.prepare(`
+    SELECT h.*, sup.name as supplier_name, c.name as client_name, s.name as site_name
+    FROM hardware_inventory h
+    LEFT JOIN suppliers sup ON h.supplier_id = sup.id
+    LEFT JOIN clients c ON h.client_id = c.id
+    LEFT JOIN sites s ON h.site_id = s.id
+    ORDER BY h.asset_tag ASC
+  `).all();
+  res.json(rows.map((r) => ({ ...r, is_demo: Boolean(r.is_demo) })));
+});
+
+app.post('/api/hardware-inventory', requireAuth, requireRole('admin', 'manager'), (req, res) => {
+  const { asset_tag, serial_number, name, equipment_type, manufacturer, model, supplier_id, client_id, site_id, status, purchase_date, warranty_expiry, unit_cost, notes } = req.body || {};
+  if (!asset_tag?.trim() || !name?.trim()) return res.status(400).json({ error: 'Asset tag and equipment name are required.' });
+  if (db.prepare('SELECT id FROM hardware_inventory WHERE LOWER(asset_tag) = LOWER(?)').get(asset_tag.trim())) {
+    return res.status(409).json({ error: 'Asset tag already exists.' });
+  }
+  const id = `hw-${crypto.randomUUID().slice(0, 8)}`;
+  db.prepare(`
+    INSERT INTO hardware_inventory (id, asset_tag, serial_number, name, equipment_type, manufacturer, model, supplier_id, client_id, site_id, status, purchase_date, warranty_expiry, unit_cost, notes, is_demo)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+  `).run(id, asset_tag.trim(), serial_number || '', name.trim(), equipment_type || 'Rack Server', manufacturer || '', model || '', supplier_id || null, client_id || null, site_id || null, status || 'In Stock', purchase_date || '', warranty_expiry || '', Number(unit_cost || 0), notes || '');
+  logAudit(req.user, 'HARDWARE_ASSET_CREATED', 'hardware_inventory', id, { asset_tag: asset_tag.trim(), name: name.trim() });
+  const created = db.prepare(`
+    SELECT h.*, sup.name as supplier_name, c.name as client_name, s.name as site_name
+    FROM hardware_inventory h LEFT JOIN suppliers sup ON h.supplier_id = sup.id LEFT JOIN clients c ON h.client_id = c.id LEFT JOIN sites s ON h.site_id = s.id WHERE h.id = ?
+  `).get(id);
+  res.status(201).json({ ...created, is_demo: Boolean(created.is_demo) });
+});
+
+app.patch('/api/hardware-inventory/:id', requireAuth, requireRole('admin', 'manager'), (req, res) => {
+  const { id } = req.params;
+  const ex = db.prepare('SELECT * FROM hardware_inventory WHERE id = ?').get(id);
+  if (!ex) return res.status(404).json({ error: 'Hardware item not found' });
+  const { serial_number, name, equipment_type, manufacturer, model, supplier_id, client_id, site_id, status, purchase_date, warranty_expiry, unit_cost, notes } = req.body || {};
+  db.prepare(`
+    UPDATE hardware_inventory SET serial_number=?, name=?, equipment_type=?, manufacturer=?, model=?, supplier_id=?, client_id=?, site_id=?, status=?, purchase_date=?, warranty_expiry=?, unit_cost=?, notes=?, updated_at=datetime('now')
+    WHERE id=?
+  `).run(
+    serial_number ?? ex.serial_number, name ?? ex.name, equipment_type ?? ex.equipment_type, manufacturer ?? ex.manufacturer, model ?? ex.model,
+    supplier_id !== undefined ? (supplier_id || null) : ex.supplier_id, client_id !== undefined ? (client_id || null) : ex.client_id, site_id !== undefined ? (site_id || null) : ex.site_id,
+    status ?? ex.status, purchase_date ?? ex.purchase_date, warranty_expiry ?? ex.warranty_expiry, unit_cost !== undefined ? Number(unit_cost || 0) : ex.unit_cost, notes ?? ex.notes, id
+  );
+  const updated = db.prepare(`
+    SELECT h.*, sup.name as supplier_name, c.name as client_name, s.name as site_name
+    FROM hardware_inventory h LEFT JOIN suppliers sup ON h.supplier_id = sup.id LEFT JOIN clients c ON h.client_id = c.id LEFT JOIN sites s ON h.site_id = s.id WHERE h.id = ?
+  `).get(id);
+  res.json({ ...updated, is_demo: Boolean(updated.is_demo) });
+});
+
+app.get('/api/software-licenses', requireAuth, (_req, res) => {
+  const rows = db.prepare(`
+    SELECT l.*, sup.name as supplier_name, c.name as client_name, s.name as site_name
+    FROM software_licenses l
+    LEFT JOIN suppliers sup ON l.supplier_id = sup.id
+    LEFT JOIN clients c ON l.client_id = c.id
+    LEFT JOIN sites s ON l.site_id = s.id
+    ORDER BY l.product_name ASC
+  `).all();
+  res.json(rows.map((r) => ({ ...r, is_demo: Boolean(r.is_demo) })));
+});
+
+app.post('/api/software-licenses', requireAuth, requireRole('admin', 'manager'), (req, res) => {
+  const { license_key, product_name, vendor, supplier_id, client_id, site_id, license_type, seats_total, seats_used, status, purchase_date, expiry_date, annual_cost, notes } = req.body || {};
+  if (!license_key?.trim() || !product_name?.trim()) return res.status(400).json({ error: 'License key and product name are required.' });
+  if (db.prepare('SELECT id FROM software_licenses WHERE LOWER(license_key) = LOWER(?)').get(license_key.trim())) {
+    return res.status(409).json({ error: 'License key already exists.' });
+  }
+  const id = `lic-${crypto.randomUUID().slice(0, 8)}`;
+  db.prepare(`
+    INSERT INTO software_licenses (id, license_key, product_name, vendor, supplier_id, client_id, site_id, license_type, seats_total, seats_used, status, purchase_date, expiry_date, annual_cost, notes, is_demo)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+  `).run(id, license_key.trim(), product_name.trim(), vendor || '', supplier_id || null, client_id || null, site_id || null, license_type || 'Subscription', Number(seats_total || 1), Number(seats_used || 0), status || 'Active', purchase_date || '', expiry_date || '', Number(annual_cost || 0), notes || '');
+  logAudit(req.user, 'SOFTWARE_LICENSE_CREATED', 'software_license', id, { license_key: license_key.trim(), product_name: product_name.trim() });
+  const created = db.prepare(`
+    SELECT l.*, sup.name as supplier_name, c.name as client_name, s.name as site_name
+    FROM software_licenses l LEFT JOIN suppliers sup ON l.supplier_id = sup.id LEFT JOIN clients c ON l.client_id = c.id LEFT JOIN sites s ON l.site_id = s.id WHERE l.id = ?
+  `).get(id);
+  res.status(201).json({ ...created, is_demo: Boolean(created.is_demo) });
+});
+
+app.patch('/api/software-licenses/:id', requireAuth, requireRole('admin', 'manager'), (req, res) => {
+  const { id } = req.params;
+  const ex = db.prepare('SELECT * FROM software_licenses WHERE id = ?').get(id);
+  if (!ex) return res.status(404).json({ error: 'Software license not found' });
+  const { product_name, vendor, supplier_id, client_id, site_id, license_type, seats_total, seats_used, status, purchase_date, expiry_date, annual_cost, notes } = req.body || {};
+  db.prepare(`
+    UPDATE software_licenses SET product_name=?, vendor=?, supplier_id=?, client_id=?, site_id=?, license_type=?, seats_total=?, seats_used=?, status=?, purchase_date=?, expiry_date=?, annual_cost=?, notes=?, updated_at=datetime('now')
+    WHERE id=?
+  `).run(
+    product_name ?? ex.product_name, vendor ?? ex.vendor,
+    supplier_id !== undefined ? (supplier_id || null) : ex.supplier_id, client_id !== undefined ? (client_id || null) : ex.client_id, site_id !== undefined ? (site_id || null) : ex.site_id,
+    license_type ?? ex.license_type, seats_total !== undefined ? Number(seats_total || 1) : ex.seats_total, seats_used !== undefined ? Number(seats_used || 0) : ex.seats_used,
+    status ?? ex.status, purchase_date ?? ex.purchase_date, expiry_date ?? ex.expiry_date, annual_cost !== undefined ? Number(annual_cost || 0) : ex.annual_cost, notes ?? ex.notes, id
+  );
+  const updated = db.prepare(`
+    SELECT l.*, sup.name as supplier_name, c.name as client_name, s.name as site_name
+    FROM software_licenses l LEFT JOIN suppliers sup ON l.supplier_id = sup.id LEFT JOIN clients c ON l.client_id = c.id LEFT JOIN sites s ON l.site_id = s.id WHERE l.id = ?
+  `).get(id);
+  res.json({ ...updated, is_demo: Boolean(updated.is_demo) });
+});
+
+// ================= BULK DATA IMPORT & EXPORT =================
+app.get('/api/import/modules', requireAuth, (req, res) => {
+  res.json(getPublicModuleMetadata(req.user));
+});
+
+app.get('/api/import/:module/template', requireAuth, (req, res) => {
+  const mod = getModuleDef(req.params.module);
+  if (!mod) return res.status(404).json({ error: 'Import module not found' });
+  if (!canUserImportModule(req.user, mod) && !canUserExportModule(req.user, mod)) {
+    return res.status(403).json({ error: 'Insufficient permissions to download this template' });
+  }
+  const buffer = buildTemplateWorkbookBuffer(mod.key);
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="SmartField_${mod.key}_Template.xlsx"`);
+  res.send(buffer);
+});
+
+app.post('/api/import/:module/parse', requireAuth, uploadMemory.single('file'), (req, res) => {
+  const mod = getModuleDef(req.params.module);
+  if (!mod) return res.status(404).json({ error: 'Import module not found' });
+  if (!canUserImportModule(req.user, mod)) {
+    return res.status(403).json({ error: `Role "${req.user.role}" is not authorized to import ${mod.label}.` });
+  }
+  if (!req.file) return res.status(400).json({ error: 'Please upload an .xlsx, .xls, or .csv file.' });
+
+  try {
+    const parsed = parseUploadedSpreadsheet(req.file.buffer, req.file.originalname);
+    const autoMapping = autoMapColumns(parsed.headers, mod.fields);
+    res.json({
+      uploadToken: parsed.uploadToken,
+      fileName: parsed.fileName,
+      fileFormat: parsed.fileFormat,
+      fileSize: req.file.size,
+      headers: parsed.headers,
+      totalRows: parsed.rows.length,
+      sampleRows: parsed.rows.slice(0, 5),
+      autoMapping,
+      fields: mod.fields.map((f) => ({
+        key: f.key,
+        label: f.label,
+        required: f.required,
+        type: f.type,
+        description: f.description,
+      })),
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Failed to parse spreadsheet' });
+  }
+});
+
+app.post('/api/import/:module/validate', requireAuth, (req, res) => {
+  const mod = getModuleDef(req.params.module);
+  if (!mod) return res.status(404).json({ error: 'Import module not found' });
+  if (!canUserImportModule(req.user, mod)) {
+    return res.status(403).json({ error: `Insufficient permissions to import ${mod.label}.` });
+  }
+  const { uploadToken, rows: directRows, mapping = {}, duplicateMode = 'skip' } = req.body || {};
+  const cached = uploadToken ? getCachedUpload(uploadToken) : null;
+  const rows = cached ? cached.rows : Array.isArray(directRows) ? directRows.map((r, i) => (r.raw ? r : { rowNumber: i + 2, raw: r })) : null;
+  if (!rows) return res.status(400).json({ error: 'Upload session expired or missing rows. Please re-upload your file.' });
+
+  try {
+    const result = validateImportRows(mod.key, rows, mapping, duplicateMode);
+    res.json({
+      module: result.module,
+      duplicateMode: result.duplicateMode,
+      summary: result.summary,
+      validationErrors: result.validationErrors.slice(0, 500),
+      previewRows: result.previewRows,
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Validation failed' });
+  }
+});
+
+app.post('/api/import/:module/execute', requireAuth, async (req, res) => {
+  const mod = getModuleDef(req.params.module);
+  if (!mod) return res.status(404).json({ error: 'Import module not found' });
+  if (!canUserImportModule(req.user, mod)) {
+    return res.status(403).json({ error: `Insufficient permissions to import ${mod.label}.` });
+  }
+  const { uploadToken, rows: directRows, fileName, fileFormat, mapping = {}, duplicateMode = 'skip', idempotencyKey } = req.body || {};
+  const cached = uploadToken ? getCachedUpload(uploadToken) : null;
+  const rows = cached ? cached.rows : Array.isArray(directRows) ? directRows.map((r, i) => (r.raw ? r : { rowNumber: i + 2, raw: r })) : null;
+  if (!rows) return res.status(400).json({ error: 'Upload session expired or missing rows. Please re-upload your file.' });
+
+  try {
+    const result = await startImportJob({
+      moduleKey: mod.key,
+      rows,
+      fileName: cached?.fileName || fileName || 'import.xlsx',
+      fileFormat: cached?.fileFormat || fileFormat || 'xlsx',
+      mapping,
+      duplicateMode,
+      idempotencyKey,
+      user: req.user,
+      onAudit: (details) => logAudit(req.user, 'BULK_IMPORT_EXECUTED', 'import_job', details.jobId, details),
+    });
+    res.status(result.deduplicated ? 200 : 201).json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Import execution failed' });
+  }
+});
+
+app.get('/api/import/jobs', requireAuth, requireRole('admin', 'manager', 'call_center'), (req, res) => {
+  let sql = 'SELECT * FROM import_jobs';
+  const params = [];
+  if (req.user.role === 'call_center') {
+    sql += ' WHERE created_by = ?';
+    params.push(req.user.id);
+  }
+  sql += ' ORDER BY created_at DESC LIMIT 100';
+  const rows = db.prepare(sql).all(...params);
+  res.json(rows.map((r) => {
+    const f = formatJobRow(r);
+    return { ...f, error_count: f.error_rows?.length || 0, error_rows: (f.error_rows || []).slice(0, 25) };
+  }));
+});
+
+app.get('/api/import/jobs/:jobId', requireAuth, (req, res) => {
+  const row = db.prepare('SELECT * FROM import_jobs WHERE id = ?').get(req.params.jobId);
+  if (!row) return res.status(404).json({ error: 'Import job not found' });
+  if (req.user.role !== 'admin' && req.user.role !== 'manager' && row.created_by !== req.user.id) {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+  res.json(formatJobRow(row));
+});
+
+app.get('/api/import/jobs/:jobId/failed-excel', requireAuth, (req, res) => {
+  const row = db.prepare('SELECT * FROM import_jobs WHERE id = ?').get(req.params.jobId);
+  if (!row) return res.status(404).json({ error: 'Import job not found' });
+  if (req.user.role !== 'admin' && req.user.role !== 'manager' && row.created_by !== req.user.id) {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+  const buffer = buildFailedRowsWorkbookBuffer(req.params.jobId);
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="Failed_Records_${row.module_key}_${row.id}.xlsx"`);
+  res.send(buffer);
+});
+
+app.post('/api/export/:module', requireAuth, (req, res) => {
+  const mod = getModuleDef(req.params.module);
+  if (!mod) return res.status(404).json({ error: 'Export module not found' });
+  if (!canUserExportModule(req.user, mod)) {
+    return res.status(403).json({ error: `Role "${req.user.role}" is not authorized to export ${mod.label}.` });
+  }
+  const { filters = {}, columns = [], format = 'xlsx' } = req.body || {};
+  try {
+    const file = buildExportFile({
+      moduleKey: mod.key,
+      user: req.user,
+      filters,
+      selectedColumns: columns,
+      format: format === 'csv' ? 'csv' : 'xlsx',
+    });
+    logAudit(req.user, 'BULK_DATA_EXPORTED', mod.key, 'export', { format: file.extension, rowCount: file.rowCount, filtered: Object.keys(filters).length > 0 });
+    res.setHeader('Content-Type', file.contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="SmartField_${mod.key}_${new Date().toISOString().slice(0, 10)}.${file.extension}"`);
+    res.send(file.buffer);
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Export failed' });
   }
 });
 

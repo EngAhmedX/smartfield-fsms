@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../lib/api';
+import { BulkImportModal } from '../components/import-export/BulkImportModal';
+import { BulkExportModal } from '../components/import-export/BulkExportModal';
 import type { ConfigCategory, ConfigOption } from '../types';
 import {
   SlidersHorizontal, Plus, Search, GripVertical, ArrowUp, ArrowDown,
-  Edit3, Star, CheckCircle2, XCircle, FolderPlus, X,
+  Edit3, Star, CheckCircle2, XCircle, FolderPlus, X, Upload, Download,
 } from 'lucide-react';
 
 export const ConfigurationPage: React.FC = () => {
@@ -32,6 +34,8 @@ export const ConfigurationPage: React.FC = () => {
   const [optDefault, setOptDefault] = useState(false);
   const [optActive, setOptActive] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [showImport, setShowImport] = useState(false);
+  const [showExport, setShowExport] = useState(false);
 
   const selectedCategory: ConfigCategory | undefined =
     configCategories.find((c) => c.id === selectedCatId) || configCategories[0];
@@ -212,12 +216,26 @@ export const ConfigurationPage: React.FC = () => {
             Centralized master data management. Changes take effect immediately across all forms and filters while preserving historical records.
           </p>
         </div>
-        <button
-          onClick={() => setShowCatModal(true)}
-          className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-        >
-          <FolderPlus className="w-4 h-4 text-blue-600" /> New Category
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setShowImport(true)}
+            className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5 text-blue-600" /> Import Options
+          </button>
+          <button
+            onClick={() => setShowExport(true)}
+            className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5 text-emerald-600" /> Export Options
+          </button>
+          <button
+            onClick={() => setShowCatModal(true)}
+            className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+          >
+            <FolderPlus className="w-4 h-4 text-blue-600" /> New Category
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -559,6 +577,14 @@ export const ConfigurationPage: React.FC = () => {
             </div>
           </form>
         </div>
+      )}
+      {showImport && <BulkImportModal moduleKey="system_config" onClose={() => setShowImport(false)} />}
+      {showExport && (
+        <BulkExportModal
+          moduleKey="system_config"
+          activeFilters={selectedCategory ? { category_code: selectedCategory.code } : {}}
+          onClose={() => setShowExport(false)}
+        />
       )}
     </div>
   );

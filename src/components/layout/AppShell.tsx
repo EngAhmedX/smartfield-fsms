@@ -20,9 +20,11 @@ import {
   Ticket as TicketIcon,
   CalendarRange,
   SlidersHorizontal,
+  FolderKanban,
+  FileSpreadsheet,
 } from 'lucide-react';
 
-export type NavTab = 'dashboard' | 'tickets' | 'calendar' | 'visits' | 'mobile' | 'clients' | 'reports' | 'config' | 'admin' | 'profile';
+export type NavTab = 'dashboard' | 'tickets' | 'calendar' | 'visits' | 'mobile' | 'clients' | 'projects_assets' | 'reports' | 'import_export' | 'config' | 'admin' | 'profile';
 
 interface AppShellProps {
   activeTab: NavTab;
@@ -47,7 +49,9 @@ export const AppShell: React.FC<AppShellProps> = ({ activeTab, onSelectTab, chil
     { id: 'visits', label: 'Visit Management', icon: <ClipboardList className="w-5 h-5" />, roles: ['admin', 'manager', 'engineer'] },
     { id: 'mobile', label: 'Engineer Mobile', icon: <Smartphone className="w-5 h-5" />, roles: ['admin', 'manager', 'engineer'] },
     { id: 'clients', label: 'Clients & Sites', icon: <Building2 className="w-5 h-5" />, roles: ['admin', 'manager', 'call_center'] },
+    { id: 'projects_assets', label: 'Projects & Assets', icon: <FolderKanban className="w-5 h-5" />, roles: ['admin', 'manager'] },
     { id: 'reports', label: 'Reports & Export', icon: <FileBarChart2 className="w-5 h-5" />, roles: ['admin', 'manager'] },
+    { id: 'import_export', label: 'Import & Export', icon: <FileSpreadsheet className="w-5 h-5" />, roles: ['admin', 'manager', 'call_center'] },
     { id: 'config', label: 'System Config', icon: <SlidersHorizontal className="w-5 h-5" />, roles: ['admin'] },
     { id: 'admin', label: 'Admin & Audit', icon: <Settings className="w-5 h-5" />, roles: ['admin', 'manager'] },
     { id: 'profile', label: 'My Profile', icon: <UserCircle2 className="w-5 h-5" />, roles: ['admin', 'manager', 'engineer', 'call_center'] },
