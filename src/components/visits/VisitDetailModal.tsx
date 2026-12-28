@@ -195,6 +195,21 @@ export const VisitDetailModal: React.FC<VisitDetailModalProps> = ({ visit: initi
     }
   };
 
+  const handleDeleteVisit = async () => {
+    if (!confirm(`Permanently delete visit ${visit.reference_number}? This will remove its report, attachments, and cash custody/expenses.`)) return;
+    setBusy(true);
+    try {
+      await api.deleteVisit(visit.id);
+      await refreshAll();
+      showToast(`Visit ${visit.reference_number} deleted`, 'info');
+      onClose();
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden">
@@ -214,9 +229,21 @@ export const VisitDetailModal: React.FC<VisitDetailModalProps> = ({ visit: initi
             </div>
             <h2 className="font-bold text-lg mt-1">{visit.purpose}</h2>
           </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {user?.role === 'admin' && (
+              <button
+                onClick={handleDeleteVisit}
+                disabled={busy}
+                className="px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/60 text-xs font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                title="Delete Visit (Admin)"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Delete
+              </button>
+            )}
+            <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Tabs */}

@@ -63,16 +63,23 @@ export const api = {
   getUsers: () => request<any[]>('/users'),
   createUser: (data: any) => request<any>('/users', { method: 'POST', body: JSON.stringify(data) }),
   updateUser: (id: string, data: any) => request<any>(`/users/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteUser: (id: string, payload?: { reassign_to_engineer_id?: string; force_delete_visits?: boolean }) =>
+    request<{ ok: boolean; id: string }>(`/users/${id}`, { method: 'DELETE', body: JSON.stringify(payload || {}) }),
 
   getClients: () => request<any[]>('/clients'),
   createClient: (data: any) => request<any>('/clients', { method: 'POST', body: JSON.stringify(data) }),
   updateClient: (id: string, data: any) => request<any>(`/clients/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteClient: (id: string, force = false) =>
+    request<{ ok: boolean; id: string }>(`/clients/${id}${force ? '?force=true' : ''}`, { method: 'DELETE' }),
   createSite: (data: any) => request<any>('/sites', { method: 'POST', body: JSON.stringify(data) }),
   updateSite: (id: string, data: any) => request<any>(`/sites/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteSite: (id: string, force = false) =>
+    request<{ ok: boolean; id: string }>(`/sites/${id}${force ? '?force=true' : ''}`, { method: 'DELETE' }),
 
   getVisits: () => request<any[]>('/visits'),
   createVisit: (data: any) => request<any>('/visits', { method: 'POST', body: JSON.stringify(data) }),
   updateVisit: (id: string, data: any) => request<any>(`/visits/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteVisit: (id: string) => request<{ ok: boolean; id: string }>(`/visits/${id}`, { method: 'DELETE' }),
   checkInVisit: (id: string, coords?: { lat: number; lng: number }) =>
     request<any>(`/visits/${id}/check-in`, { method: 'POST', body: JSON.stringify(coords || {}) }),
   checkOutVisit: (id: string, payload: { lat?: number; lng?: number; complete?: boolean }) =>
@@ -148,6 +155,7 @@ export const api = {
   getTickets: () => request<any[]>('/tickets'),
   createTicket: (data: any) => request<any>('/tickets', { method: 'POST', body: JSON.stringify(data) }),
   updateTicket: (id: string, data: any) => request<any>(`/tickets/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteTicket: (id: string) => request<{ ok: boolean; id: string }>(`/tickets/${id}`, { method: 'DELETE' }),
   uploadTicketAttachments: (ticketId: string, files: FileList | File[]) => {
     const fd = new FormData();
     Array.from(files).forEach((f) => fd.append('files', f));
@@ -198,15 +206,19 @@ export const api = {
   getProjects: () => request<any[]>('/projects'),
   createProject: (data: any) => request<any>('/projects', { method: 'POST', body: JSON.stringify(data) }),
   updateProject: (id: string, data: any) => request<any>(`/projects/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteProject: (id: string) => request<{ ok: boolean; id: string }>(`/projects/${id}`, { method: 'DELETE' }),
   getSuppliers: () => request<any[]>('/suppliers'),
   createSupplier: (data: any) => request<any>('/suppliers', { method: 'POST', body: JSON.stringify(data) }),
   updateSupplier: (id: string, data: any) => request<any>(`/suppliers/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteSupplier: (id: string) => request<{ ok: boolean; id: string }>(`/suppliers/${id}`, { method: 'DELETE' }),
   getHardwareInventory: () => request<any[]>('/hardware-inventory'),
   createHardwareAsset: (data: any) => request<any>('/hardware-inventory', { method: 'POST', body: JSON.stringify(data) }),
   updateHardwareAsset: (id: string, data: any) => request<any>(`/hardware-inventory/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteHardwareAsset: (id: string) => request<{ ok: boolean; id: string }>(`/hardware-inventory/${id}`, { method: 'DELETE' }),
   getSoftwareLicenses: () => request<any[]>('/software-licenses'),
   createSoftwareLicense: (data: any) => request<any>('/software-licenses', { method: 'POST', body: JSON.stringify(data) }),
   updateSoftwareLicense: (id: string, data: any) => request<any>(`/software-licenses/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteSoftwareLicense: (id: string) => request<{ ok: boolean; id: string }>(`/software-licenses/${id}`, { method: 'DELETE' }),
 
   // Bulk Data Import & Export
   getImportModules: () => request<any[]>('/import/modules'),

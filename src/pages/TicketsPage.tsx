@@ -9,7 +9,7 @@ import { BulkImportModal } from '../components/import-export/BulkImportModal';
 import { BulkExportModal } from '../components/import-export/BulkExportModal';
 import type { ServiceType, Ticket, TicketStatus, VisitPriority } from '../types';
 import {
-  Plus, Search, UserPlus, Eye, X, Clock, MapPin, Phone, Link2, History, Paperclip, Upload, Download,
+  Plus, Search, UserPlus, Eye, X, Clock, MapPin, Phone, Link2, History, Paperclip, Upload, Download, Trash2,
 } from 'lucide-react';
 
 export const TicketsPage: React.FC<{ onOpenVisit?: (visitId: string) => void }> = ({ onOpenVisit }) => {
@@ -32,6 +32,19 @@ export const TicketsPage: React.FC<{ onOpenVisit?: (visitId: string) => void }> 
 
   const canCreate = user?.role === 'call_center' || user?.role === 'admin' || user?.role === 'manager';
   const canAssign = user?.role === 'admin' || user?.role === 'manager';
+  const isAdmin = user?.role === 'admin';
+
+  const handleDeleteTicket = async (t: Ticket) => {
+    if (!confirm(`Permanently delete ticket ${t.reference_number} (${t.client_name})?`)) return;
+    try {
+      await api.deleteTicket(t.id);
+      if (inspectTicketId === t.id) setInspectTicketId(null);
+      await refreshAll();
+      showToast(`Ticket ${t.reference_number} deleted`, 'info');
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    }
+  };
 
   const stats = useMemo(() => ({
     waiting: tickets.filter((t) => t.status === 'Waiting for Assignment' || t.status === 'New').length,
@@ -234,6 +247,15 @@ export const TicketsPage: React.FC<{ onOpenVisit?: (visitId: string) => void }> 
                         >
                           <Eye className="w-4 h-4" />
                         </button>
+                        {isAdmin && (
+                          <button
+                            onClick={() => handleDeleteTicket(t)}
+                            className="p-1.5 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/60 text-rose-600 cursor-pointer"
+                            title="Delete Ticket (Admin)"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -366,6 +388,14 @@ export const TicketsPage: React.FC<{ onOpenVisit?: (visitId: string) => void }> 
               </div>
 
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                {isAdmin && (
+                  <button
+                    onClick={() => handleDeleteTicket(inspectTicket)}
+                    className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Delete Ticket
+                  </button>
+                )}
                 {canCreate && !['Resolved', 'Cancelled'].includes(inspectTicket.status) && (
                   <button
                     onClick={() => handleCancelTicket(inspectTicket)}

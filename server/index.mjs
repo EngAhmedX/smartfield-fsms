@@ -430,6 +430,100 @@ app.patch('/api/users/:id', requireAuth, requireRole('admin'), (req, res) => {
   res.json({ ...updated, whatsapp_opt_in: Boolean(updated.whatsapp_opt_in) });
 });
 
+app.delete('/api/users/:id', requireAuth, requireRole('admin'), (req, res) => {
+  const { id } = req.params;
+  if (id === req.user.id) {
+    return res.status(400).json({ error: 'You cannot delete your own currently logged-in administrator account.' });
+  }
+  const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'User not found' });
+
+  const { reassign_to_engineer_id, force_delete_visits = false } = req.body || {};
+  const assignedVisitsCount = db.prepare('SELECT COUNT(*) as c FROM visits WHERE assigned_engineer_id = ?').get(id).c;
+
+  if (assignedVisitsCount > 0 && !reassign_to_engineer_id && !force_delete_visits) {
+    return res.status(409).json({
+      error: `${existing.full_name} has ${assignedVisitsCount} assigned visit(s). Choose another engineer to reassign them to, or confirm deleting their assigned visits.`,
+      requires_resolution: true,
+      assigned_visits_count: assignedVisitsCount,
+    });
+  }
+
+  if (reassign_to_engineer_id) {
+    if (reassign_to_engineer_id === id) {
+      return res.status(400).json({ error: 'Cannot reassign visits to the user being deleted.' });
+    }
+    const targetEng = db.prepare('SELECT id FROM users WHERE id = ?').get(reassign_to_engineer_id);
+    if (!targetEng) return res.status(404).json({ error: 'Replacement engineer not found.' });
+  }
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    if (assignedVisitsCount > 0) {
+      if (reassign_to_engineer_id) {
+        db.prepare('UPDATE visits SET assigned_engineer_id = ?, updated_at = datetime(\'now\') WHERE assigned_engineer_id = ?')
+          .run(reassign_to_engineer_id, id);
+      } else if (force_delete_visits) {
+        const visitsToDelete = db.prepare('SELECT id FROM visits WHERE assigned_engineer_id = ?').all(id);
+        for (const v of visitsToDelete) {
+          const atts = db.prepare('SELECT storage_path FROM visit_attachments WHERE visit_id = ?').all(v.id);
+          for (const a of atts) {
+            const p = path.join(uploadsDir, path.basename(a.storage_path));
+            if (fs.existsSync(p)) fs.unlinkSync(p);
+          }
+          const recs = db.prepare('SELECT receipt_storage_path FROM visit_expenses WHERE visit_id = ? AND receipt_storage_path IS NOT NULL').all(v.id);
+          for (const r of recs) {
+            const p = path.join(uploadsDir, path.basename(r.receipt_storage_path));
+            if (fs.existsSync(p)) fs.unlinkSync(p);
+          }
+          db.prepare('UPDATE tickets SET linked_visit_id = NULL WHERE linked_visit_id = ?').run(v.id);
+        }
+        db.prepare('DELETE FROM visits WHERE assigned_engineer_id = ?').run(id);
+      }
+    }
+
+    db.prepare('UPDATE visits SET created_by = NULL WHERE created_by = ?').run(id);
+    db.prepare('UPDATE visits SET approved_by = NULL WHERE approved_by = ?').run(id);
+    db.prepare('UPDATE visit_reports SET submitted_by = NULL WHERE submitted_by = ?').run(id);
+    db.prepare('UPDATE visit_attachments SET uploaded_by = NULL WHERE uploaded_by = ?').run(id);
+    db.prepare('UPDATE visit_cash_custody SET submitted_by = NULL WHERE submitted_by = ?').run(id);
+    db.prepare('UPDATE visit_cash_custody SET reviewed_by = NULL WHERE reviewed_by = ?').run(id);
+    db.prepare('UPDATE visit_cash_custody SET reopened_by = NULL WHERE reopened_by = ?').run(id);
+    db.prepare('UPDATE visit_cash_custody SET settled_by = NULL WHERE settled_by = ?').run(id);
+    db.prepare('UPDATE visit_expenses SET created_by = NULL WHERE created_by = ?').run(id);
+    db.prepare('UPDATE visit_expense_history SET actor_id = NULL WHERE actor_id = ?').run(id);
+    db.prepare('UPDATE tickets SET created_by = NULL WHERE created_by = ?').run(id);
+    db.prepare('UPDATE tickets SET assigned_by = NULL WHERE assigned_by = ?').run(id);
+    db.prepare('UPDATE ticket_attachments SET uploaded_by = NULL WHERE uploaded_by = ?').run(id);
+    db.prepare('UPDATE ticket_assignment_history SET assigned_by = NULL WHERE assigned_by = ?').run(id);
+    db.prepare('UPDATE audit_logs SET actor_id = NULL WHERE actor_id = ?').run(id);
+    db.prepare('UPDATE config_categories SET created_by = NULL WHERE created_by = ?').run(id);
+    db.prepare('UPDATE config_options SET created_by = NULL WHERE created_by = ?').run(id);
+    db.prepare('UPDATE projects SET project_manager_id = NULL WHERE project_manager_id = ?').run(id);
+    db.prepare('UPDATE import_jobs SET created_by = NULL WHERE created_by = ?').run(id);
+
+    if (existing.avatar_url && existing.avatar_url.startsWith('/api/uploads/')) {
+      const avPath = path.join(uploadsDir, path.basename(existing.avatar_url));
+      if (fs.existsSync(avPath)) fs.unlinkSync(avPath);
+    }
+
+    db.prepare('DELETE FROM users WHERE id = ?').run(id);
+    db.exec('COMMIT;');
+
+    logAudit(req.user, 'USER_DELETED', 'user', id, {
+      full_name: existing.full_name,
+      email: existing.email,
+      role: existing.role,
+      reassigned_to: reassign_to_engineer_id || null,
+      deleted_assigned_visits: force_delete_visits ? assignedVisitsCount : 0,
+    });
+    res.json({ ok: true, id });
+  } catch (err) {
+    try { db.exec('ROLLBACK;'); } catch { /* ignore */ }
+    res.status(500).json({ error: err.message || 'Failed to delete user' });
+  }
+});
+
 // ================= CLIENTS & SITES =================
 app.get('/api/clients', requireAuth, (_req, res) => {
   const clients = db.prepare('SELECT * FROM clients ORDER BY name').all();
@@ -538,6 +632,79 @@ app.patch('/api/sites/:id', requireAuth, requireRole('admin', 'manager'), (req, 
     installed_software: JSON.parse(updated.installed_software),
     installed_hardware: JSON.parse(updated.installed_hardware),
   });
+});
+
+app.delete('/api/sites/:id', requireAuth, requireRole('admin'), (req, res) => {
+  const { id } = req.params;
+  const existing = db.prepare('SELECT * FROM sites WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Site not found' });
+
+  const visitCount = db.prepare('SELECT COUNT(*) as c FROM visits WHERE site_id = ?').get(id).c;
+  const ticketCount = db.prepare('SELECT COUNT(*) as c FROM tickets WHERE site_id = ?').get(id).c;
+  const force = req.query.force === 'true';
+
+  if ((visitCount > 0 || ticketCount > 0) && !force) {
+    return res.status(409).json({
+      error: `Site "${existing.name}" has ${visitCount} visit(s) and ${ticketCount} ticket(s). Force-delete to remove them too.`,
+      requires_force: true,
+      visit_count: visitCount,
+      ticket_count: ticketCount,
+    });
+  }
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    db.prepare('UPDATE visits SET ticket_id = NULL WHERE site_id = ?').run(id);
+    db.prepare('DELETE FROM tickets WHERE site_id = ?').run(id);
+    db.prepare('DELETE FROM visits WHERE site_id = ?').run(id);
+    db.prepare('UPDATE projects SET site_id = NULL WHERE site_id = ?').run(id);
+    db.prepare('DELETE FROM sites WHERE id = ?').run(id);
+    db.exec('COMMIT;');
+    logAudit(req.user, 'SITE_DELETED', 'site', id, { name: existing.name, force });
+    res.json({ ok: true, id });
+  } catch (err) {
+    try { db.exec('ROLLBACK;'); } catch { /* ignore */ }
+    res.status(500).json({ error: err.message || 'Failed to delete site' });
+  }
+});
+
+app.delete('/api/clients/:id', requireAuth, requireRole('admin'), (req, res) => {
+  const { id } = req.params;
+  const existing = db.prepare('SELECT * FROM clients WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Client not found' });
+
+  const visitCount = db.prepare('SELECT COUNT(*) as c FROM visits WHERE client_id = ?').get(id).c;
+  const ticketCount = db.prepare('SELECT COUNT(*) as c FROM tickets WHERE client_id = ?').get(id).c;
+  const projectCount = db.prepare('SELECT COUNT(*) as c FROM projects WHERE client_id = ?').get(id).c;
+  const siteCount = db.prepare('SELECT COUNT(*) as c FROM sites WHERE client_id = ?').get(id).c;
+  const force = req.query.force === 'true';
+
+  if ((visitCount > 0 || ticketCount > 0 || projectCount > 0 || siteCount > 0) && !force) {
+    return res.status(409).json({
+      error: `Client "${existing.name}" has ${siteCount} site(s), ${projectCount} project(s), ${visitCount} visit(s), and ${ticketCount} ticket(s). Confirm force-delete to remove all linked records.`,
+      requires_force: true,
+      site_count: siteCount,
+      project_count: projectCount,
+      visit_count: visitCount,
+      ticket_count: ticketCount,
+    });
+  }
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    db.prepare('UPDATE visits SET ticket_id = NULL WHERE client_id = ?').run(id);
+    db.prepare('DELETE FROM tickets WHERE client_id = ?').run(id);
+    db.prepare('DELETE FROM visits WHERE client_id = ?').run(id);
+    db.prepare('DELETE FROM projects WHERE client_id = ?').run(id);
+    db.prepare('DELETE FROM sites WHERE client_id = ?').run(id);
+    db.prepare('DELETE FROM clients WHERE id = ?').run(id);
+    db.exec('COMMIT;');
+    logAudit(req.user, 'CLIENT_DELETED', 'client', id, { name: existing.name, force });
+    res.json({ ok: true, id });
+  } catch (err) {
+    try { db.exec('ROLLBACK;'); } catch { /* ignore */ }
+    res.status(500).json({ error: err.message || 'Failed to delete client' });
+  }
 });
 
 // ================= VISITS =================
@@ -792,6 +959,46 @@ app.patch('/api/visits/:id', requireAuth, async (req, res) => {
     WHERE v.id = ?
   `).get(id);
   res.json(hydrateVisits([updated])[0]);
+});
+
+app.delete('/api/visits/:id', requireAuth, requireRole('admin'), (req, res) => {
+  const { id } = req.params;
+  const existing = db.prepare('SELECT * FROM visits WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Visit not found' });
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    const atts = db.prepare('SELECT storage_path FROM visit_attachments WHERE visit_id = ?').all(id);
+    for (const a of atts) {
+      const p = path.join(uploadsDir, path.basename(a.storage_path));
+      if (fs.existsSync(p)) fs.unlinkSync(p);
+    }
+    const recs = db.prepare('SELECT receipt_storage_path FROM visit_expenses WHERE visit_id = ? AND receipt_storage_path IS NOT NULL').all(id);
+    for (const r of recs) {
+      const p = path.join(uploadsDir, path.basename(r.receipt_storage_path));
+      if (fs.existsSync(p)) fs.unlinkSync(p);
+    }
+
+    const linkedTickets = db.prepare('SELECT id, status FROM tickets WHERE linked_visit_id = ?').all(id);
+    for (const t of linkedTickets) {
+      const resetStatus = ['Assigned', 'Scheduled', 'On the Way', 'In Progress'].includes(t.status)
+        ? 'Waiting for Assignment'
+        : t.status;
+      db.prepare("UPDATE tickets SET linked_visit_id = NULL, status = ?, updated_at = datetime('now') WHERE id = ?").run(resetStatus, t.id);
+    }
+
+    db.prepare('DELETE FROM visits WHERE id = ?').run(id);
+    db.exec('COMMIT;');
+
+    logAudit(req.user, 'VISIT_DELETED', 'visit', id, {
+      reference_number: existing.reference_number,
+      purpose: existing.purpose,
+    });
+    res.json({ ok: true, id });
+  } catch (err) {
+    try { db.exec('ROLLBACK;'); } catch { /* ignore */ }
+    res.status(500).json({ error: err.message || 'Failed to delete visit' });
+  }
 });
 
 app.post('/api/visits/:id/check-in', requireAuth, (req, res) => {
@@ -1734,6 +1941,33 @@ app.patch('/api/tickets/:id', requireAuth, requireRole('admin', 'manager', 'call
   res.json(hydrateTickets([updated])[0]);
 });
 
+app.delete('/api/tickets/:id', requireAuth, requireRole('admin'), (req, res) => {
+  const { id } = req.params;
+  const existing = db.prepare('SELECT * FROM tickets WHERE id = ?').get(id);
+  if (!existing) return res.status(404).json({ error: 'Ticket not found' });
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    const atts = db.prepare('SELECT storage_path FROM ticket_attachments WHERE ticket_id = ?').all(id);
+    for (const a of atts) {
+      const p = path.join(uploadsDir, path.basename(a.storage_path));
+      if (fs.existsSync(p)) fs.unlinkSync(p);
+    }
+    db.prepare('UPDATE visits SET ticket_id = NULL WHERE ticket_id = ?').run(id);
+    db.prepare('DELETE FROM tickets WHERE id = ?').run(id);
+    db.exec('COMMIT;');
+
+    logAudit(req.user, 'TICKET_DELETED', 'ticket', id, {
+      reference_number: existing.reference_number,
+      issue_category: existing.issue_category,
+    });
+    res.json({ ok: true, id });
+  } catch (err) {
+    try { db.exec('ROLLBACK;'); } catch { /* ignore */ }
+    res.status(500).json({ error: err.message || 'Failed to delete ticket' });
+  }
+});
+
 app.get('/api/schedule/availability', requireAuth, requireRole('admin', 'manager'), (req, res) => {
   const date = String(req.query.date || new Date().toISOString().slice(0, 10));
   const startTime = String(req.query.start_time || '09:00');
@@ -2238,6 +2472,17 @@ app.patch('/api/projects/:id', requireAuth, requireRole('admin', 'manager'), (re
   res.json({ ...updated, is_demo: Boolean(updated.is_demo) });
 });
 
+app.delete('/api/projects/:id', requireAuth, requireRole('admin'), (req, res) => {
+  const { id } = req.params;
+  const ex = db.prepare('SELECT * FROM projects WHERE id = ?').get(id);
+  if (!ex) return res.status(404).json({ error: 'Project not found' });
+  db.prepare('UPDATE visits SET project_id = NULL WHERE project_id = ?').run(id);
+  db.prepare('UPDATE tickets SET project_id = NULL WHERE project_id = ?').run(id);
+  db.prepare('DELETE FROM projects WHERE id = ?').run(id);
+  logAudit(req.user, 'PROJECT_DELETED', 'project', id, { reference_number: ex.reference_number, name: ex.name });
+  res.json({ ok: true, id });
+});
+
 app.get('/api/suppliers', requireAuth, (_req, res) => {
   const rows = db.prepare('SELECT * FROM suppliers ORDER BY name ASC').all();
   res.json(rows.map((r) => ({ ...r, is_demo: Boolean(r.is_demo) })));
@@ -2271,6 +2516,15 @@ app.patch('/api/suppliers/:id', requireAuth, requireRole('admin', 'manager'), (r
   `).run(name ?? ex.name, category ?? ex.category, contact_person ?? ex.contact_person, phone ?? ex.phone, email ?? ex.email, address ?? ex.address, country ?? ex.country, status ?? ex.status, notes ?? ex.notes, id);
   const updated = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
   res.json({ ...updated, is_demo: Boolean(updated.is_demo) });
+});
+
+app.delete('/api/suppliers/:id', requireAuth, requireRole('admin'), (req, res) => {
+  const { id } = req.params;
+  const ex = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
+  if (!ex) return res.status(404).json({ error: 'Supplier not found' });
+  db.prepare('DELETE FROM suppliers WHERE id = ?').run(id);
+  logAudit(req.user, 'SUPPLIER_DELETED', 'supplier', id, { supplier_code: ex.supplier_code, name: ex.name });
+  res.json({ ok: true, id });
 });
 
 app.get('/api/hardware-inventory', requireAuth, (_req, res) => {
@@ -2324,6 +2578,15 @@ app.patch('/api/hardware-inventory/:id', requireAuth, requireRole('admin', 'mana
   res.json({ ...updated, is_demo: Boolean(updated.is_demo) });
 });
 
+app.delete('/api/hardware-inventory/:id', requireAuth, requireRole('admin'), (req, res) => {
+  const { id } = req.params;
+  const ex = db.prepare('SELECT * FROM hardware_inventory WHERE id = ?').get(id);
+  if (!ex) return res.status(404).json({ error: 'Hardware item not found' });
+  db.prepare('DELETE FROM hardware_inventory WHERE id = ?').run(id);
+  logAudit(req.user, 'HARDWARE_ASSET_DELETED', 'hardware_inventory', id, { asset_tag: ex.asset_tag, name: ex.name });
+  res.json({ ok: true, id });
+});
+
 app.get('/api/software-licenses', requireAuth, (_req, res) => {
   const rows = db.prepare(`
     SELECT l.*, sup.name as supplier_name, c.name as client_name, s.name as site_name
@@ -2374,6 +2637,15 @@ app.patch('/api/software-licenses/:id', requireAuth, requireRole('admin', 'manag
     FROM software_licenses l LEFT JOIN suppliers sup ON l.supplier_id = sup.id LEFT JOIN clients c ON l.client_id = c.id LEFT JOIN sites s ON l.site_id = s.id WHERE l.id = ?
   `).get(id);
   res.json({ ...updated, is_demo: Boolean(updated.is_demo) });
+});
+
+app.delete('/api/software-licenses/:id', requireAuth, requireRole('admin'), (req, res) => {
+  const { id } = req.params;
+  const ex = db.prepare('SELECT * FROM software_licenses WHERE id = ?').get(id);
+  if (!ex) return res.status(404).json({ error: 'Software license not found' });
+  db.prepare('DELETE FROM software_licenses WHERE id = ?').run(id);
+  logAudit(req.user, 'SOFTWARE_LICENSE_DELETED', 'software_license', id, { license_key: ex.license_key, product_name: ex.product_name });
+  res.json({ ok: true, id });
 });
 
 // ================= BULK DATA IMPORT & EXPORT =================

@@ -7,7 +7,7 @@ import { BulkImportModal } from '../components/import-export/BulkImportModal';
 import { BulkExportModal } from '../components/import-export/BulkExportModal';
 import type { HardwareAsset, Project, ServiceType, SoftwareLicense, Supplier } from '../types';
 import {
-  FolderKanban, HardDrive, KeyRound, Truck, Plus, Search, Upload, Download, X,
+  FolderKanban, HardDrive, KeyRound, Truck, Plus, Search, Upload, Download, X, Trash2,
 } from 'lucide-react';
 
 type SubTab = 'projects' | 'hardware_inventory' | 'software_licenses' | 'suppliers';
@@ -65,6 +65,21 @@ export const ProjectsAssetsPage: React.FC = () => {
   const [sCountry, setSCountry] = useState('');
 
   const canManage = user?.role === 'admin' || user?.role === 'manager';
+  const isAdmin = user?.role === 'admin';
+
+  const handleDeleteRecord = async (kind: SubTab, id: string, label: string) => {
+    if (!confirm(`Permanently delete ${label}?`)) return;
+    try {
+      if (kind === 'projects') await api.deleteProject(id);
+      else if (kind === 'hardware_inventory') await api.deleteHardwareAsset(id);
+      else if (kind === 'software_licenses') await api.deleteSoftwareLicense(id);
+      else if (kind === 'suppliers') await api.deleteSupplier(id);
+      await loadData();
+      showToast(`${label} deleted`, 'info');
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    }
+  };
 
   const loadData = useCallback(async () => {
     try {
@@ -284,11 +299,12 @@ export const ProjectsAssetsPage: React.FC = () => {
                   <th className="px-4 py-3">Dates</th>
                   <th className="px-4 py-3">Budget</th>
                   <th className="px-4 py-3">Status</th>
+                  {isAdmin && <th className="px-4 py-3 text-right">Actions</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {filteredProjects.length === 0 ? (
-                  <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-500">No projects found.</td></tr>
+                  <tr><td colSpan={isAdmin ? 9 : 8} className="px-4 py-8 text-center text-slate-500">No projects found.</td></tr>
                 ) : filteredProjects.map((p) => (
                   <tr key={p.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                     <td className="px-4 py-3 font-mono font-bold text-blue-600">
@@ -301,6 +317,17 @@ export const ProjectsAssetsPage: React.FC = () => {
                     <td className="px-4 py-3 text-slate-500">{p.start_date || '—'} → {p.end_date || '—'}</td>
                     <td className="px-4 py-3 font-semibold">${Number(p.budget || 0).toLocaleString()}</td>
                     <td className="px-4 py-3"><span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-semibold">{p.status}</span></td>
+                    {isAdmin && (
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          onClick={() => handleDeleteRecord('projects', p.id, `project ${p.reference_number}`)}
+                          className="p-1.5 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/60 text-rose-600 cursor-pointer"
+                          title="Delete Project (Admin)"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -319,11 +346,12 @@ export const ProjectsAssetsPage: React.FC = () => {
                   <th className="px-4 py-3">Deployed Client / Site</th>
                   <th className="px-4 py-3">Unit Cost</th>
                   <th className="px-4 py-3">Status</th>
+                  {isAdmin && <th className="px-4 py-3 text-right">Actions</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {filteredHardware.length === 0 ? (
-                  <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-500">No hardware items found.</td></tr>
+                  <tr><td colSpan={isAdmin ? 9 : 8} className="px-4 py-8 text-center text-slate-500">No hardware items found.</td></tr>
                 ) : filteredHardware.map((h) => (
                   <tr key={h.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                     <td className="px-4 py-3 font-mono font-bold text-blue-600">{h.asset_tag} {h.is_demo && <DemoBadge />}</td>
@@ -334,6 +362,17 @@ export const ProjectsAssetsPage: React.FC = () => {
                     <td className="px-4 py-3">{h.client_name ? `${h.client_name}${h.site_name ? ` (${h.site_name})` : ''}` : 'Central Warehouse'}</td>
                     <td className="px-4 py-3 font-semibold">${Number(h.unit_cost || 0).toLocaleString()}</td>
                     <td className="px-4 py-3"><span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 font-semibold">{h.status}</span></td>
+                    {isAdmin && (
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          onClick={() => handleDeleteRecord('hardware_inventory', h.id, `asset ${h.asset_tag}`)}
+                          className="p-1.5 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/60 text-rose-600 cursor-pointer"
+                          title="Delete Asset (Admin)"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -352,11 +391,12 @@ export const ProjectsAssetsPage: React.FC = () => {
                   <th className="px-4 py-3">Client / Site</th>
                   <th className="px-4 py-3">Expiry</th>
                   <th className="px-4 py-3">Status</th>
+                  {isAdmin && <th className="px-4 py-3 text-right">Actions</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {filteredLicenses.length === 0 ? (
-                  <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-500">No software licenses found.</td></tr>
+                  <tr><td colSpan={isAdmin ? 9 : 8} className="px-4 py-8 text-center text-slate-500">No software licenses found.</td></tr>
                 ) : filteredLicenses.map((l) => (
                   <tr key={l.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                     <td className="px-4 py-3 font-mono font-bold text-blue-600">{l.license_key} {l.is_demo && <DemoBadge />}</td>
@@ -367,6 +407,17 @@ export const ProjectsAssetsPage: React.FC = () => {
                     <td className="px-4 py-3">{l.client_name ? `${l.client_name}${l.site_name ? ` (${l.site_name})` : ''}` : 'Unassigned Pool'}</td>
                     <td className="px-4 py-3">{l.expiry_date || 'Perpetual'}</td>
                     <td className="px-4 py-3"><span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold">{l.status}</span></td>
+                    {isAdmin && (
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          onClick={() => handleDeleteRecord('software_licenses', l.id, `license ${l.license_key}`)}
+                          className="p-1.5 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/60 text-rose-600 cursor-pointer"
+                          title="Delete License (Admin)"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -384,11 +435,12 @@ export const ProjectsAssetsPage: React.FC = () => {
                   <th className="px-4 py-3">Email / Phone</th>
                   <th className="px-4 py-3">Country</th>
                   <th className="px-4 py-3">Status</th>
+                  {isAdmin && <th className="px-4 py-3 text-right">Actions</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {filteredSuppliers.length === 0 ? (
-                  <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-500">No suppliers found.</td></tr>
+                  <tr><td colSpan={isAdmin ? 8 : 7} className="px-4 py-8 text-center text-slate-500">No suppliers found.</td></tr>
                 ) : filteredSuppliers.map((s) => (
                   <tr key={s.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                     <td className="px-4 py-3 font-mono font-bold text-blue-600">{s.supplier_code} {s.is_demo && <DemoBadge />}</td>
@@ -398,6 +450,17 @@ export const ProjectsAssetsPage: React.FC = () => {
                     <td className="px-4 py-3">{s.email || '—'} &bull; {s.phone || '—'}</td>
                     <td className="px-4 py-3">{s.country || '—'}</td>
                     <td className="px-4 py-3"><span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold">{s.status}</span></td>
+                    {isAdmin && (
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          onClick={() => handleDeleteRecord('suppliers', s.id, `supplier ${s.name}`)}
+                          className="p-1.5 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/60 text-rose-600 cursor-pointer"
+                          title="Delete Supplier (Admin)"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

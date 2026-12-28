@@ -6,7 +6,7 @@ import { DynamicSelect } from '../components/ui/DynamicSelect';
 import { BulkImportModal } from '../components/import-export/BulkImportModal';
 import { BulkExportModal } from '../components/import-export/BulkExportModal';
 import type { Client, ServiceType, Site } from '../types';
-import { Building2, MapPin, Plus, Cpu, Code2, History, X, Phone, Mail, Upload, Download } from 'lucide-react';
+import { Building2, MapPin, Plus, Cpu, Code2, History, X, Phone, Mail, Upload, Download, Trash2 } from 'lucide-react';
 
 export const ClientsSitesPage: React.FC<{ onOpenVisit?: (visitId: string) => void }> = ({ onOpenVisit }) => {
   const { user, clients, visits, getDefaultOptionName, refreshAll, showToast } = useAuth();
@@ -17,6 +17,57 @@ export const ClientsSitesPage: React.FC<{ onOpenVisit?: (visitId: string) => voi
   const [importModule, setImportModule] = useState<'clients' | 'sites' | null>(null);
   const [exportModule, setExportModule] = useState<'clients' | 'sites' | null>(null);
   const canImportMaster = user?.role === 'admin' || user?.role === 'manager';
+  const isAdmin = user?.role === 'admin';
+
+  const handleDeleteClient = async (client: Client) => {
+    if (!confirm(`Delete client "${client.name}"?`)) return;
+    try {
+      await api.deleteClient(client.id, false);
+      await refreshAll();
+      setSelectedClientId('');
+      showToast(`Client "${client.name}" deleted`, 'info');
+    } catch (err: any) {
+      if (err.message?.includes('force-delete') || err.message?.includes('site(s)')) {
+        if (confirm(`${err.message}\n\nClick OK to permanently delete this client and ALL linked sites, projects, visits, and tickets.`)) {
+          try {
+            await api.deleteClient(client.id, true);
+            await refreshAll();
+            setSelectedClientId('');
+            showToast(`Client "${client.name}" and linked records deleted`, 'info');
+          } catch (err2: any) {
+            showToast(err2.message, 'error');
+          }
+        }
+      } else {
+        showToast(err.message, 'error');
+      }
+    }
+  };
+
+  const handleDeleteSite = async (site: Site) => {
+    if (!confirm(`Delete site "${site.name}"?`)) return;
+    try {
+      await api.deleteSite(site.id, false);
+      if (selectedSiteId === site.id) setSelectedSiteId('');
+      await refreshAll();
+      showToast(`Site "${site.name}" deleted`, 'info');
+    } catch (err: any) {
+      if (err.message?.includes('Force-delete') || err.message?.includes('visit(s)')) {
+        if (confirm(`${err.message}\n\nClick OK to permanently delete this site and its linked visits/tickets.`)) {
+          try {
+            await api.deleteSite(site.id, true);
+            if (selectedSiteId === site.id) setSelectedSiteId('');
+            await refreshAll();
+            showToast(`Site "${site.name}" deleted`, 'info');
+          } catch (err2: any) {
+            showToast(err2.message, 'error');
+          }
+        }
+      } else {
+        showToast(err.message, 'error');
+      }
+    }
+  };
 
   // Client Form State
   const [cName, setCName] = useState('');
@@ -191,12 +242,23 @@ export const ClientsSitesPage: React.FC<{ onOpenVisit?: (visitId: string) => voi
                   </div>
                   <div className="text-xs text-slate-500 mt-0.5">{selectedClient.industry} &bull; {selectedClient.address}</div>
                 </div>
-                <button
-                  onClick={() => setShowSiteModal(true)}
-                  className="px-3.5 py-2 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/60 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" /> Add Site / Branch
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setShowSiteModal(true)}
+                    className="px-3.5 py-2 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/60 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Site / Branch
+                  </button>
+                  {isAdmin && (
+                    <button
+                      onClick={() => handleDeleteClient(selectedClient)}
+                      className="px-3 py-2 rounded-xl border border-rose-200 dark:border-rose-800 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                      title="Delete Client (Admin)"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Delete
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap gap-6 text-xs text-slate-600 dark:text-slate-300">
                 <span><strong>Primary Contact:</strong> {selectedClient.contact_person}</span>
@@ -219,7 +281,21 @@ export const ClientsSitesPage: React.FC<{ onOpenVisit?: (visitId: string) => voi
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="font-semibold text-sm">{site.name}</div>
-                      <ServiceTypeBadge type={site.supported_services} />
+                      <div className="flex items-center gap-1.5">
+                        <ServiceTypeBadge type={site.supported_services} />
+                        {isAdmin && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeleteSite(site);
+                            }}
+                            className="p-1 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/60 text-rose-600 cursor-pointer"
+                            title="Delete Site (Admin)"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <div className="text-xs text-slate-500 mt-1 flex items-start gap-1">
                       <MapPin className="w-3.5 h-3.5 shrink-0 mt-0.5" />

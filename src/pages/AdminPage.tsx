@@ -28,7 +28,12 @@ const DEFAULT_WA_CONFIG: WhatsAppConfig = {
 };
 
 export const AdminPage: React.FC = () => {
-  const { user, users, weights, whatsappConfig, brand, setBrand, refreshAll, showToast } = useAuth();
+  const { user, users, visits, weights, whatsappConfig, brand, setBrand, refreshAll, showToast } = useAuth();
+  const [deletingUser, setDeletingUser] = useState<User | null>(null);
+  const [deleteUserVisitsCount, setDeleteUserVisitsCount] = useState(0);
+  const [reassignEngineerId, setReassignEngineerId] = useState('');
+  const [forceDeleteUserVisits, setForceDeleteUserVisits] = useState(false);
+  const [deletingBusy, setDeletingBusy] = useState(false);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [waLogs, setWaLogs] = useState<WhatsAppLog[]>([]);
   const [localWeights, setLocalWeights] = useState(weights);
@@ -209,6 +214,35 @@ export const AdminPage: React.FC = () => {
       showToast('User status updated');
     } catch (err: any) {
       showToast(err.message, 'error');
+    }
+  };
+
+  const openDeleteUserModal = (u: User) => {
+    const count = visits.filter((v) => v.assigned_engineer_id === u.id).length;
+    const replacement = users.find((candidate) => candidate.id !== u.id && candidate.role === 'engineer' && candidate.is_active)
+      || users.find((candidate) => candidate.id !== u.id && candidate.is_active);
+    setDeletingUser(u);
+    setDeleteUserVisitsCount(count);
+    setReassignEngineerId(replacement?.id || '');
+    setForceDeleteUserVisits(false);
+  };
+
+  const handleConfirmDeleteUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deletingUser) return;
+    setDeletingBusy(true);
+    try {
+      await api.deleteUser(deletingUser.id, {
+        reassign_to_engineer_id: deleteUserVisitsCount > 0 && !forceDeleteUserVisits ? reassignEngineerId || undefined : undefined,
+        force_delete_visits: deleteUserVisitsCount > 0 ? forceDeleteUserVisits : false,
+      });
+      await refreshAll();
+      showToast(`Employee "${deletingUser.full_name}" deleted`, 'info');
+      setDeletingUser(null);
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    } finally {
+      setDeletingBusy(false);
     }
   };
 
@@ -414,6 +448,14 @@ export const AdminPage: React.FC = () => {
                         className="text-xs font-medium text-blue-600 hover:underline disabled:opacity-40 cursor-pointer"
                       >
                         {u.is_active ? 'Disable' : 'Enable'}
+                      </button>
+                      <button
+                        disabled={u.id === user?.id}
+                        onClick={() => openDeleteUserModal(u)}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-rose-600 hover:underline disabled:opacity-30 cursor-pointer"
+                        title="Delete Employee (Admin)"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Delete
                       </button>
                     </td>
                   )}
@@ -968,6 +1010,69 @@ export const AdminPage: React.FC = () => {
       )}
       {showExportEngineers && (
         <BulkExportModal moduleKey="engineers" onClose={() => setShowExportEngineers(false)} />
+      )}
+      {deletingUser && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <form onSubmit={handleConfirmDeleteUser} className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl w-full max-w-md p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base text-rose-700 dark:text-rose-400">Delete Employee Account</h3>
+              <button type="button" onClick={() => setDeletingUser(null)} className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              Are you sure you want to permanently delete <strong>{deletingUser.full_name}</strong> ({deletingUser.email})?
+            </p>
+            {deleteUserVisitsCount > 0 && (
+              <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 space-y-3 text-xs">
+                <div className="font-semibold text-amber-900 dark:text-amber-200">
+                  This employee currently has {deleteUserVisitsCount} assigned visit(s).
+                </div>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="user_delete_mode"
+                    checked={!forceDeleteUserVisits}
+                    onChange={() => setForceDeleteUserVisits(false)}
+                  />
+                  <span>Reassign visits to another engineer before deleting:</span>
+                </label>
+                {!forceDeleteUserVisits && (
+                  <select
+                    required
+                    value={reassignEngineerId}
+                    onChange={(e) => setReassignEngineerId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-amber-300 bg-white dark:bg-slate-900 text-xs"
+                  >
+                    <option value="">Select replacement engineer...</option>
+                    {users.filter((c) => c.id !== deletingUser.id && c.is_active).map((c) => (
+                      <option key={c.id} value={c.id}>{c.full_name} ({c.role})</option>
+                    ))}
+                  </select>
+                )}
+                <label className="flex items-center gap-2 cursor-pointer text-rose-700 dark:text-rose-300 font-medium">
+                  <input
+                    type="radio"
+                    name="user_delete_mode"
+                    checked={forceDeleteUserVisits}
+                    onChange={() => setForceDeleteUserVisits(true)}
+                  />
+                  <span>Delete employee AND all {deleteUserVisitsCount} assigned visit(s)</span>
+                </label>
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setDeletingUser(null)} className="px-4 py-2 rounded-xl border text-xs cursor-pointer">Cancel</button>
+              <button
+                type="submit"
+                disabled={deletingBusy || (deleteUserVisitsCount > 0 && !forceDeleteUserVisits && !reassignEngineerId)}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {deletingBusy ? 'Deleting...' : 'Confirm Delete'}
+              </button>
+            </div>
+          </form>
+        </div>
       )}
     </div>
   );

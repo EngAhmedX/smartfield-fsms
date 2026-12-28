@@ -7,13 +7,14 @@ import { VisitDetailModal } from '../components/visits/VisitDetailModal';
 import { BulkImportModal } from '../components/import-export/BulkImportModal';
 import { BulkExportModal } from '../components/import-export/BulkExportModal';
 import type { ServiceType, Visit, VisitPriority, VisitStatus } from '../types';
-import { Plus, Search, ArrowUpDown, Eye, Edit3, ChevronLeft, ChevronRight, Upload, Download } from 'lucide-react';
+import { Plus, Search, ArrowUpDown, Eye, Edit3, Trash2, ChevronLeft, ChevronRight, Upload, Download } from 'lucide-react';
+import { api } from '../lib/api';
 
 export const VisitsPage: React.FC<{ initialVisitId?: string | null; onClearInitialVisit?: () => void }> = ({
   initialVisitId,
   onClearInitialVisit,
 }) => {
-  const { visits, user } = useAuth();
+  const { visits, user, refreshAll, showToast } = useAuth();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'' | VisitStatus>('');
   const [serviceFilter, setServiceFilter] = useState<'' | ServiceType>('');
@@ -35,6 +36,19 @@ export const VisitsPage: React.FC<{ initialVisitId?: string | null; onClearIniti
   );
 
   const canCreate = user?.role === 'admin' || user?.role === 'manager';
+  const isAdmin = user?.role === 'admin';
+
+  const handleDeleteVisit = async (v: Visit) => {
+    if (!confirm(`Permanently delete visit ${v.reference_number} (${v.client_name})? This will also remove its report, attachments, and expenses.`)) return;
+    try {
+      await api.deleteVisit(v.id);
+      if (selectedVisitId === v.id) setSelectedVisitId(null);
+      await refreshAll();
+      showToast(`Visit ${v.reference_number} deleted`, 'info');
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    }
+  };
 
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();
@@ -213,6 +227,15 @@ export const VisitsPage: React.FC<{ initialVisitId?: string | null; onClearIniti
                             title="Edit Visit"
                           >
                             <Edit3 className="w-4 h-4" />
+                          </button>
+                        )}
+                        {isAdmin && (
+                          <button
+                            onClick={() => handleDeleteVisit(v)}
+                            className="p-1.5 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/60 text-rose-600 cursor-pointer"
+                            title="Delete Visit (Admin)"
+                          >
+                            <Trash2 className="w-4 h-4" />
                           </button>
                         )}
                       </div>
