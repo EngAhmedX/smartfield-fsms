@@ -30,7 +30,7 @@ const VISIT_BLOCK_COLORS: Record<string, string> = {
 };
 
 export const ScheduleCalendarPage: React.FC<{ onOpenVisit?: (visitId: string) => void }> = ({ onOpenVisit }) => {
-  const { visits, users, clients, tickets } = useAuth();
+  const { visits, users, clients, tickets, tx } = useAuth();
   const [viewMode, setViewMode] = useState<'daily' | 'weekly'>('daily');
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().slice(0, 10));
   const [engineerFilter, setEngineerFilter] = useState('');
@@ -101,10 +101,13 @@ export const ScheduleCalendarPage: React.FC<{ onOpenVisit?: (visitId: string) =>
         <div>
           <h2 className="text-xl font-bold tracking-tight flex items-center gap-2">
             <Calendar className="w-5 h-5 text-blue-600" />
-            Engineer Schedule Calendar
+            {tx('Engineer Schedule Calendar', 'جدول مواعيد المهندسين')}
           </h2>
           <p className="text-xs text-slate-500">
-            Visual timeline of all field engineers&apos; visits, free slots, and overlapping schedules.
+            {tx(
+              "Visual timeline of all field engineers' visits, free slots, and overlapping schedules.",
+              'عرض زمني مرئي لزيارات كل المهندسين الميدانيين والأوقات المتاحة والتعارضات.'
+            )}
           </p>
         </div>
 
@@ -114,11 +117,11 @@ export const ScheduleCalendarPage: React.FC<{ onOpenVisit?: (visitId: string) =>
               <button
                 key={m}
                 onClick={() => setViewMode(m)}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold capitalize cursor-pointer ${
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
                   viewMode === m ? 'bg-blue-600 text-white' : 'text-slate-600 dark:text-slate-300'
                 }`}
               >
-                {m} View
+                {m === 'daily' ? tx('Daily View', 'عرض يومي') : tx('Weekly View', 'عرض أسبوعي')}
               </button>
             ))}
           </div>
@@ -137,7 +140,7 @@ export const ScheduleCalendarPage: React.FC<{ onOpenVisit?: (visitId: string) =>
               onClick={() => setSelectedDate(new Date().toISOString().slice(0, 10))}
               className="px-2 py-1 rounded-lg text-xs font-medium text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950 cursor-pointer"
             >
-              Today
+              {tx('Today', 'اليوم')}
             </button>
             <button onClick={() => shiftDate(1)} className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
               <ChevronRight className="w-4 h-4" />
@@ -153,7 +156,7 @@ export const ScheduleCalendarPage: React.FC<{ onOpenVisit?: (visitId: string) =>
           onChange={(e) => setEngineerFilter(e.target.value)}
           className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium"
         >
-          <option value="">All Engineers</option>
+          <option value="">{tx('All Engineers', 'كل المهندسين')}</option>
           {users.filter((u) => u.role === 'engineer').map((e) => (
             <option key={e.id} value={e.id}>{e.full_name} ({e.specialization})</option>
           ))}

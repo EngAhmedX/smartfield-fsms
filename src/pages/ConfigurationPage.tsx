@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 
 export const ConfigurationPage: React.FC = () => {
-  const { configCategories, refreshAll, showToast } = useAuth();
+  const { configCategories, refreshAll, showToast, tx } = useAuth();
   const [catSearch, setCatSearch] = useState('');
   const [selectedCatId, setSelectedCatId] = useState<string>(configCategories[0]?.id || '');
   const [optSearch, setOptSearch] = useState('');
@@ -210,10 +210,13 @@ export const ConfigurationPage: React.FC = () => {
         <div>
           <h2 className="text-xl font-bold tracking-tight flex items-center gap-2">
             <SlidersHorizontal className="w-5 h-5 text-blue-600" />
-            System Configuration &amp; Dynamic Dropdowns
+            {tx('System Configuration & Dynamic Dropdowns', 'إعدادات النظام والقوائم المنسدلة الديناميكية')}
           </h2>
           <p className="text-xs text-slate-500">
-            Centralized master data management. Changes take effect immediately across all forms and filters while preserving historical records.
+            {tx(
+              'Centralized master data management. Changes take effect immediately across all forms and filters while preserving historical records.',
+              'إدارة مركزية للقوائم والخيارات. تسري التغييرات فوراً مع الحفاظ على السجلات التاريخية.'
+            )}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -221,19 +224,19 @@ export const ConfigurationPage: React.FC = () => {
             onClick={() => setShowImport(true)}
             className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
           >
-            <Upload className="w-3.5 h-3.5 text-blue-600" /> Import Options
+            <Upload className="w-3.5 h-3.5 text-blue-600" /> {tx('Import Options', 'استيراد الخيارات')}
           </button>
           <button
             onClick={() => setShowExport(true)}
             className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5 text-emerald-600" /> Export Options
+            <Download className="w-3.5 h-3.5 text-emerald-600" /> {tx('Export Options', 'تصدير الخيارات')}
           </button>
           <button
             onClick={() => setShowCatModal(true)}
             className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
           >
-            <FolderPlus className="w-4 h-4 text-blue-600" /> New Category
+            <FolderPlus className="w-4 h-4 text-blue-600" /> {tx('New Category', 'فئة جديدة')}
           </button>
         </div>
       </div>

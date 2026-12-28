@@ -16,7 +16,7 @@ import { ProjectsAssetsPage } from './pages/ProjectsAssetsPage';
 import { ImportExportPage } from './pages/ImportExportPage';
 
 const Workspace: React.FC = () => {
-  const { user, loading } = useAuth();
+  const { user, loading, t } = useAuth();
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [selectedVisitId, setSelectedVisitId] = useState<string | null>(null);
 
@@ -33,7 +33,7 @@ const Workspace: React.FC = () => {
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950">
-        <div className="text-sm font-medium text-slate-500 animate-pulse">Loading SmartField FSMS...</div>
+        <div className="text-sm font-medium text-slate-500 animate-pulse">{t('common.loading')}</div>
       </div>
     );
   }

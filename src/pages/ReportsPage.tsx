@@ -31,7 +31,7 @@ const REPORT_TITLES: Record<ReportKind, string> = {
 };
 
 export const ReportsPage: React.FC = () => {
-  const { visits, clients, users } = useAuth();
+  const { visits, clients, users, tx } = useAuth();
   const [reportKind, setReportKind] = useState<ReportKind>('engineer_performance');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -242,21 +242,23 @@ export const ReportsPage: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold tracking-tight">Reports &amp; Analytics</h2>
-          <p className="text-xs text-slate-500">Generate operational reports and export to Excel (.xlsx) or PDF</p>
+          <h2 className="text-xl font-bold tracking-tight">{tx('Reports & Analytics', 'التقارير والتحليلات')}</h2>
+          <p className="text-xs text-slate-500">
+            {tx('Generate operational reports and export to Excel (.xlsx) or PDF', 'إنشاء التقارير التشغيلية والمالية وتصديرها إلى Excel أو PDF')}
+          </p>
         </div>
         <div className="flex items-center gap-2">
           <button
             onClick={exportExcel}
             className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer"
           >
-            <FileSpreadsheet className="w-4 h-4" /> Export Excel
+            <FileSpreadsheet className="w-4 h-4" /> {tx('Export Excel', 'تصدير Excel')}
           </button>
           <button
             onClick={exportPdf}
             className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer"
           >
-            <FileText className="w-4 h-4" /> Export PDF
+            <FileText className="w-4 h-4" /> {tx('Export PDF', 'تصدير PDF')}
           </button>
         </div>
       </div>

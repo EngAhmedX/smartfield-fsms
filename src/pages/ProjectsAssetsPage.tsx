@@ -13,7 +13,7 @@ import {
 type SubTab = 'projects' | 'hardware_inventory' | 'software_licenses' | 'suppliers';
 
 export const ProjectsAssetsPage: React.FC = () => {
-  const { user, clients, users, showToast, getDefaultOptionName } = useAuth();
+  const { user, clients, users, showToast, getDefaultOptionName, tx } = useAuth();
   const [tab, setTab] = useState<SubTab>('projects');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -202,10 +202,10 @@ export const ProjectsAssetsPage: React.FC = () => {
   };
 
   const tabMeta: { id: SubTab; label: string; count: number; icon: React.ReactNode }[] = [
-    { id: 'projects', label: 'Projects', count: projectsList.length, icon: <FolderKanban className="w-4 h-4" /> },
-    { id: 'hardware_inventory', label: 'Hardware Inventory', count: hardwareList.length, icon: <HardDrive className="w-4 h-4" /> },
-    { id: 'software_licenses', label: 'Software Licenses', count: licensesList.length, icon: <KeyRound className="w-4 h-4" /> },
-    { id: 'suppliers', label: 'Suppliers', count: suppliersList.length, icon: <Truck className="w-4 h-4" /> },
+    { id: 'projects', label: tx('Projects', 'المشاريع'), count: projectsList.length, icon: <FolderKanban className="w-4 h-4" /> },
+    { id: 'hardware_inventory', label: tx('Hardware Inventory', 'مخزون الأجهزة'), count: hardwareList.length, icon: <HardDrive className="w-4 h-4" /> },
+    { id: 'software_licenses', label: tx('Software Licenses', 'تراخيص البرامج'), count: licensesList.length, icon: <KeyRound className="w-4 h-4" /> },
+    { id: 'suppliers', label: tx('Suppliers', 'الموردون'), count: suppliersList.length, icon: <Truck className="w-4 h-4" /> },
   ];
 
   const activeFilters = { search, status: statusFilter };
@@ -214,8 +214,10 @@ export const ProjectsAssetsPage: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold tracking-tight">Projects, Inventory &amp; Suppliers</h2>
-          <p className="text-xs text-slate-500">Manage client projects, hardware assets, software licenses, and vendors with bulk Excel/CSV support</p>
+          <h2 className="text-xl font-bold tracking-tight">{tx('Projects, Inventory & Suppliers', 'المشاريع والمخزون والموردون')}</h2>
+          <p className="text-xs text-slate-500">
+            {tx('Manage client projects, hardware assets, software licenses, and vendors with bulk Excel/CSV support', 'إدارة مشاريع العملاء والأجهزة وتراخيص البرامج والموردين مع دعم Excel و CSV')}
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {canManage && (
@@ -224,19 +226,19 @@ export const ProjectsAssetsPage: React.FC = () => {
                 onClick={() => setImportModalModule(tab)}
                 className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
-                <Upload className="w-3.5 h-3.5 text-blue-600" /> Import
+                <Upload className="w-3.5 h-3.5 text-blue-600" /> {tx('Import', 'استيراد')}
               </button>
               <button
                 onClick={() => setExportModalModule(tab)}
                 className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
-                <Download className="w-3.5 h-3.5 text-emerald-600" /> Export
+                <Download className="w-3.5 h-3.5 text-emerald-600" /> {tx('Export', 'تصدير')}
               </button>
               <button
                 onClick={() => setShowCreateModal(true)}
                 className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
-                <Plus className="w-4 h-4" /> Add New
+                <Plus className="w-4 h-4" /> {tx('Add New', 'إضافة جديد')}
               </button>
             </>
           )}

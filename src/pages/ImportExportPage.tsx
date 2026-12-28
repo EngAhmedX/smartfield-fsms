@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 
 export const ImportExportPage: React.FC = () => {
-  const { importModules, showToast } = useAuth();
+  const { importModules, showToast, tx } = useAuth();
   const [jobs, setJobs] = useState<ImportJob[]>([]);
   const [activeImportModule, setActiveImportModule] = useState<string | null>(null);
   const [activeExportModule, setActiveExportModule] = useState<string | null>(null);
@@ -34,23 +34,28 @@ export const ImportExportPage: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold tracking-tight flex items-center gap-2">
-            <FileSpreadsheet className="w-6 h-6 text-blue-600" /> Bulk Data Import &amp; Export Center
+            <FileSpreadsheet className="w-6 h-6 text-blue-600" /> {tx('Bulk Data Import & Export Center', 'مركز الاستيراد والتصدير الجماعي للبيانات')}
           </h2>
           <p className="text-xs text-slate-500">
-            Migrate and maintain company master data via Excel (.xlsx, .xls) and UTF-8 CSV with full Arabic &amp; English support
+            {tx(
+              'Migrate and maintain company master data via Excel (.xlsx, .xls) and UTF-8 CSV with full Arabic & English support',
+              'نقل وإدارة بيانات الشركة عبر ملفات Excel و CSV مع دعم كامل للغتين العربية والإنجليزية'
+            )}
           </p>
         </div>
         <button
           onClick={loadJobs}
           className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
         >
-          <RefreshCw className="w-3.5 h-3.5" /> Refresh History
+          <RefreshCw className="w-3.5 h-3.5" /> {tx('Refresh History', 'تحديث السجل')}
         </button>
       </div>
 
       {/* Recommended Dependency Sequence Banner */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm space-y-2">
-        <div className="text-xs font-bold uppercase text-slate-500">Recommended Initial Setup Import Order</div>
+        <div className="text-xs font-bold uppercase text-slate-500">
+          {tx('Recommended Initial Setup Import Order', 'الترتيب الموصى به لاستيراد البيانات الأساسية')}
+        </div>
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
           {['1. Customers', '2. Sites', '3. Projects', '4. Engineers', '5. Suppliers', '6. Hardware & Licenses', '7. Visits & Tickets'].map((s, idx, arr) => (
             <React.Fragment key={s}>

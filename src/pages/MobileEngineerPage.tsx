@@ -8,7 +8,7 @@ import { MapPin, Clock, Phone, ChevronRight, Smartphone, CheckCircle2, Calendar,
 type MobileTab = 'assigned' | 'today' | 'upcoming' | 'completed' | 'pending';
 
 export const MobileEngineerPage: React.FC = () => {
-  const { visits, user } = useAuth();
+  const { visits, user, tx } = useAuth();
   const [tab, setTab] = useState<MobileTab>('today');
   const [activeVisit, setActiveVisit] = useState<Visit | null>(null);
 
@@ -32,11 +32,11 @@ export const MobileEngineerPage: React.FC = () => {
   const list = categorized[tab];
 
   const tabs: { id: MobileTab; label: string; count: number }[] = [
-    { id: 'today', label: "Today's", count: categorized.today.length },
-    { id: 'assigned', label: 'My Assigned', count: categorized.assigned.length },
-    { id: 'upcoming', label: 'Upcoming', count: categorized.upcoming.length },
-    { id: 'pending', label: 'Pending', count: categorized.pending.length },
-    { id: 'completed', label: 'Completed', count: categorized.completed.length },
+    { id: 'today', label: tx("Today's", 'اليوم'), count: categorized.today.length },
+    { id: 'assigned', label: tx('My Assigned', 'المكلف بها'), count: categorized.assigned.length },
+    { id: 'upcoming', label: tx('Upcoming', 'القادمة'), count: categorized.upcoming.length },
+    { id: 'pending', label: tx('Pending', 'المعلقة'), count: categorized.pending.length },
+    { id: 'completed', label: tx('Completed', 'المكتملة'), count: categorized.completed.length },
   ];
 
   return (
@@ -46,27 +46,27 @@ export const MobileEngineerPage: React.FC = () => {
         <div className="flex items-center justify-between">
           <div>
             <div className="text-xs text-blue-100 flex items-center gap-1.5">
-              <Smartphone className="w-3.5 h-3.5" /> Field Engineer Workspace
+              <Smartphone className="w-3.5 h-3.5" /> {tx('Field Engineer Workspace', 'مساحة عمل المهندس الميداني')}
             </div>
             <h2 className="text-xl font-bold mt-1">{user?.full_name}</h2>
           </div>
-          <div className="text-right">
+          <div className="text-end">
             <div className="text-2xl font-bold">{categorized.today.length}</div>
-            <div className="text-[11px] text-blue-100">Visits Today</div>
+            <div className="text-[11px] text-blue-100">{tx('Visits Today', 'زيارات اليوم')}</div>
           </div>
         </div>
         <div className="mt-4 grid grid-cols-3 gap-2 text-center bg-white/10 rounded-xl p-2.5 text-xs">
           <div>
             <div className="font-bold text-base">{categorized.assigned.length}</div>
-            <div className="text-blue-100">Active</div>
+            <div className="text-blue-100">{tx('Active', 'نشطة')}</div>
           </div>
           <div>
             <div className="font-bold text-base">{categorized.completed.length}</div>
-            <div className="text-blue-100">Completed</div>
+            <div className="text-blue-100">{tx('Completed', 'مكتملة')}</div>
           </div>
           <div>
             <div className="font-bold text-base">{categorized.pending.length}</div>
-            <div className="text-blue-100">Pending</div>
+            <div className="text-blue-100">{tx('Pending', 'معلقة')}</div>
           </div>
         </div>
       </div>

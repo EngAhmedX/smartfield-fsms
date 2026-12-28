@@ -64,9 +64,9 @@ function requireAuth(req, res, next) {
   if (!token) return res.status(401).json({ error: 'Authentication required' });
   const payload = verifyToken(token);
   if (!payload) return res.status(401).json({ error: 'Invalid or expired token' });
-  const user = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, avatar_url, role, specialization, is_active FROM users WHERE id = ?').get(payload.sub);
+  const user = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, avatar_url, preferred_language, role, specialization, is_active FROM users WHERE id = ?').get(payload.sub);
   if (!user || !user.is_active) return res.status(401).json({ error: 'User inactive or not found' });
-  req.user = { ...user, whatsapp_opt_in: Boolean(user.whatsapp_opt_in) };
+  req.user = { ...user, whatsapp_opt_in: Boolean(user.whatsapp_opt_in), preferred_language: user.preferred_language === 'ar' ? 'ar' : 'en' };
   next();
 }
 
@@ -250,7 +250,14 @@ app.post('/api/auth/login', (req, res) => {
   const token = signToken({ sub: user.id, role: user.role });
   logAudit(user, 'USER_LOGIN', 'user', user.id, { email: user.email });
   const { password_hash: _, ...safeUser } = user;
-  res.json({ token, user: { ...safeUser, whatsapp_opt_in: Boolean(safeUser.whatsapp_opt_in) } });
+  res.json({
+    token,
+    user: {
+      ...safeUser,
+      whatsapp_opt_in: Boolean(safeUser.whatsapp_opt_in),
+      preferred_language: safeUser.preferred_language === 'ar' ? 'ar' : 'en',
+    },
+  });
 });
 
 app.get('/api/auth/me', requireAuth, (req, res) => {
@@ -259,8 +266,16 @@ app.get('/api/auth/me', requireAuth, (req, res) => {
 
 // ================= EMPLOYEE SELF-SERVICE PROFILE =================
 app.get('/api/profile', requireAuth, (req, res) => {
-  const row = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, avatar_url, role, specialization, is_active, created_at FROM users WHERE id = ?').get(req.user.id);
-  res.json({ ...row, whatsapp_opt_in: Boolean(row.whatsapp_opt_in) });
+  const row = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, avatar_url, preferred_language, role, specialization, is_active, created_at FROM users WHERE id = ?').get(req.user.id);
+  res.json({ ...row, whatsapp_opt_in: Boolean(row.whatsapp_opt_in), preferred_language: row.preferred_language === 'ar' ? 'ar' : 'en' });
+});
+
+app.patch('/api/profile/language', requireAuth, (req, res) => {
+  const lang = req.body?.language === 'ar' ? 'ar' : req.body?.language === 'en' ? 'en' : null;
+  if (!lang) return res.status(400).json({ error: 'Language must be "en" or "ar".' });
+  db.prepare("UPDATE users SET preferred_language = ?, updated_at = datetime('now') WHERE id = ?").run(lang, req.user.id);
+  logAudit(req.user, 'PROFILE_LANGUAGE_UPDATED', 'user', req.user.id, { preferred_language: lang });
+  res.json({ ok: true, preferred_language: lang });
 });
 
 app.post('/api/profile/avatar', requireAuth, upload.single('avatar'), (req, res) => {
@@ -277,8 +292,8 @@ app.post('/api/profile/avatar', requireAuth, upload.single('avatar'), (req, res)
   const avatarUrl = `/api/uploads/${req.file.filename}`;
   db.prepare("UPDATE users SET avatar_url = ?, updated_at = datetime('now') WHERE id = ?").run(avatarUrl, req.user.id);
   logAudit(req.user, 'PROFILE_AVATAR_UPDATED', 'user', req.user.id, { avatar_url: avatarUrl });
-  const updated = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, avatar_url, role, specialization, is_active, created_at FROM users WHERE id = ?').get(req.user.id);
-  res.json({ ...updated, whatsapp_opt_in: Boolean(updated.whatsapp_opt_in) });
+  const updated = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, avatar_url, preferred_language, role, specialization, is_active, created_at FROM users WHERE id = ?').get(req.user.id);
+  res.json({ ...updated, whatsapp_opt_in: Boolean(updated.whatsapp_opt_in), preferred_language: updated.preferred_language === 'ar' ? 'ar' : 'en' });
 });
 
 app.delete('/api/profile/avatar', requireAuth, (req, res) => {
@@ -289,15 +304,15 @@ app.delete('/api/profile/avatar', requireAuth, (req, res) => {
   }
   db.prepare("UPDATE users SET avatar_url = '', updated_at = datetime('now') WHERE id = ?").run(req.user.id);
   logAudit(req.user, 'PROFILE_AVATAR_REMOVED', 'user', req.user.id, {});
-  const updated = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, avatar_url, role, specialization, is_active, created_at FROM users WHERE id = ?').get(req.user.id);
-  res.json({ ...updated, whatsapp_opt_in: Boolean(updated.whatsapp_opt_in) });
+  const updated = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, avatar_url, preferred_language, role, specialization, is_active, created_at FROM users WHERE id = ?').get(req.user.id);
+  res.json({ ...updated, whatsapp_opt_in: Boolean(updated.whatsapp_opt_in), preferred_language: updated.preferred_language === 'ar' ? 'ar' : 'en' });
 });
 
 app.patch('/api/profile', requireAuth, (req, res) => {
   const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
   if (!existing) return res.status(404).json({ error: 'Profile not found' });
 
-  const { full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, specialization, password } = req.body || {};
+  const { full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, specialization, preferred_language, password } = req.body || {};
   const nextEmail = (email ?? existing.email).trim();
   if (!nextEmail) return res.status(400).json({ error: 'Email is required' });
 
@@ -321,10 +336,12 @@ app.patch('/api/profile', requireAuth, (req, res) => {
   const nextOptIn = typeof whatsapp_opt_in === 'boolean' ? (whatsapp_opt_in ? 1 : 0) : existing.whatsapp_opt_in;
   const newHash = password && String(password).trim() ? hashPassword(String(password).trim()) : existing.password_hash;
 
+  const nextLang = preferred_language === 'ar' ? 'ar' : preferred_language === 'en' ? 'en' : (existing.preferred_language || 'en');
+
   db.prepare(`
     UPDATE users SET
       full_name = ?, email = ?, phone = ?, whatsapp_opt_in = ?, job_title = ?, department = ?,
-      engineer_level = ?, specialization = ?, password_hash = ?, updated_at = datetime('now')
+      engineer_level = ?, specialization = ?, preferred_language = ?, password_hash = ?, updated_at = datetime('now')
     WHERE id = ?
   `).run(
     (full_name ?? existing.full_name).trim(),
@@ -335,19 +352,20 @@ app.patch('/api/profile', requireAuth, (req, res) => {
     department !== undefined ? String(department).trim() : (existing.department || 'Field Operations'),
     engineer_level !== undefined ? String(engineer_level).trim() : (existing.engineer_level || 'Field Service Engineer'),
     specialization ?? existing.specialization,
+    nextLang,
     newHash,
     req.user.id
   );
 
-  logAudit(req.user, 'PROFILE_UPDATED', 'user', req.user.id, { email: nextEmail, phone: nextPhone, whatsapp_opt_in: Boolean(nextOptIn) });
-  const updated = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, avatar_url, role, specialization, is_active, created_at FROM users WHERE id = ?').get(req.user.id);
-  res.json({ ...updated, whatsapp_opt_in: Boolean(updated.whatsapp_opt_in) });
+  logAudit(req.user, 'PROFILE_UPDATED', 'user', req.user.id, { email: nextEmail, phone: nextPhone, whatsapp_opt_in: Boolean(nextOptIn), preferred_language: nextLang });
+  const updated = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, avatar_url, preferred_language, role, specialization, is_active, created_at FROM users WHERE id = ?').get(req.user.id);
+  res.json({ ...updated, whatsapp_opt_in: Boolean(updated.whatsapp_opt_in), preferred_language: updated.preferred_language === 'ar' ? 'ar' : 'en' });
 });
 
 // ================= USERS =================
 app.get('/api/users', requireAuth, (_req, res) => {
-  const rows = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, avatar_url, role, specialization, is_active, is_demo, created_at FROM users ORDER BY full_name').all();
-  res.json(rows.map((u) => ({ ...u, whatsapp_opt_in: Boolean(u.whatsapp_opt_in) })));
+  const rows = db.prepare('SELECT id, full_name, email, phone, whatsapp_opt_in, job_title, department, engineer_level, avatar_url, preferred_language, role, specialization, is_active, is_demo, created_at FROM users ORDER BY full_name').all();
+  res.json(rows.map((u) => ({ ...u, whatsapp_opt_in: Boolean(u.whatsapp_opt_in), preferred_language: u.preferred_language === 'ar' ? 'ar' : 'en' })));
 });
 
 app.post('/api/users', requireAuth, requireRole('admin'), (req, res) => {

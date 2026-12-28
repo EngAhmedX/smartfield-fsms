@@ -19,7 +19,7 @@ interface Props {
 const fmt = (n: number | undefined | null) => `$${(Number(n) || 0).toFixed(2)}`;
 
 export const VisitCashCustodySection: React.FC<Props> = ({ visit, canWork, canManage }) => {
-  const { refreshAll, showToast, getDefaultOptionName } = useAuth();
+  const { refreshAll, showToast, getDefaultOptionName, tx } = useAuth();
   const custody = visit.cash_custody || {
     id: null,
     visit_id: visit.id,
@@ -275,8 +275,10 @@ export const VisitCashCustodySection: React.FC<Props> = ({ visit, canWork, canMa
         <div className="flex items-center gap-2">
           <Wallet className="w-5 h-5 text-blue-600" />
           <div>
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">Cash Custody &amp; Visit Expenses</h3>
-            <p className="text-xs text-slate-500">Track company cash given, itemized expenses, receipts, and settlement approval</p>
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">{tx('Cash Custody & Visit Expenses', 'العهدة النقدية ومصاريف الزيارة')}</h3>
+            <p className="text-xs text-slate-500">
+              {tx('Track company cash given, itemized expenses, receipts, and settlement approval', 'متابعة العهدة النقدية والمصاريف المفصلة والإيصالات وحالة التسوية')}
+            </p>
           </div>
         </div>
         <SettlementStatusBadge status={custody.settlement_status} />
@@ -326,16 +328,16 @@ export const VisitCashCustodySection: React.FC<Props> = ({ visit, canWork, canMa
       {/* Automatic Financial Summary Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
-          <div className="text-[11px] font-semibold uppercase text-slate-400">Cash Received</div>
+          <div className="text-[11px] font-semibold uppercase text-slate-400">{tx('Cash Received', 'العهدة المستلمة')}</div>
           <div className="text-lg font-bold text-slate-900 dark:text-white mt-0.5">{fmt(preview.cash)}</div>
-          {preview.unsavedCash && <div className="text-[10px] text-amber-600 font-medium">Unsaved preview</div>}
+          {preview.unsavedCash && <div className="text-[10px] text-amber-600 font-medium">{tx('Unsaved preview', 'معاينة غير محفوظة')}</div>}
         </div>
         <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
-          <div className="text-[11px] font-semibold uppercase text-slate-400">Total Expenses ({expenses.length})</div>
+          <div className="text-[11px] font-semibold uppercase text-slate-400">{tx('Total Expenses', 'إجمالي المصروفات')} ({expenses.length})</div>
           <div className="text-lg font-bold text-blue-600 dark:text-blue-400 mt-0.5">{fmt(preview.total)}</div>
         </div>
         <div className="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800">
-          <div className="text-[11px] font-semibold uppercase text-emerald-700 dark:text-emerald-400">Remaining Balance</div>
+          <div className="text-[11px] font-semibold uppercase text-emerald-700 dark:text-emerald-400">{tx('Remaining Balance', 'الرصيد المتبقي')}</div>
           <div className="text-lg font-bold text-emerald-700 dark:text-emerald-300 mt-0.5">{fmt(preview.remaining)}</div>
         </div>
         <div
@@ -350,7 +352,7 @@ export const VisitCashCustodySection: React.FC<Props> = ({ visit, canWork, canMa
               preview.additional > 0 ? 'text-rose-700 dark:text-rose-400' : 'text-slate-400'
             }`}
           >
-            Additional Spent
+            {tx('Additional Spent', 'المصروف الإضافي')}
           </div>
           <div
             className={`text-lg font-bold mt-0.5 ${
@@ -635,7 +637,7 @@ export const VisitCashCustodySection: React.FC<Props> = ({ visit, canWork, canMa
                 disabled={busy}
                 className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
               >
-                <Plus className="w-3.5 h-3.5" /> Add Line
+            <Plus className="w-3.5 h-3.5" /> {tx('Add Line', 'إضافة بند')}
               </button>
             </div>
           </form>
@@ -662,7 +664,9 @@ export const VisitCashCustodySection: React.FC<Props> = ({ visit, canWork, canMa
             className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
           >
             <Send className="w-3.5 h-3.5" />
-            {custody.settlement_status === 'Rejected' ? 'Resubmit Expense Report' : 'Submit Expense Report'}
+            {custody.settlement_status === 'Rejected'
+              ? tx('Resubmit Expense Report', 'إعادة تقديم تقرير المصاريف')
+              : tx('Submit Expense Report', 'تقديم تقرير المصاريف')}
           </button>
         </div>
       )}

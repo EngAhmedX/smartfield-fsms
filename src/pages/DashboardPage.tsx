@@ -25,7 +25,7 @@ export const DashboardPage: React.FC<{ onOpenVisit?: (visitId: string) => void; 
   onOpenVisit,
   onOpenTickets,
 }) => {
-  const { visits, tickets, clients, users, weights, user } = useAuth();
+  const { visits, tickets, clients, users, weights, user, tx } = useAuth();
   const [assigningTicket, setAssigningTicket] = useState<Ticket | null>(null);
 
   // Interactive Filters
@@ -252,15 +252,15 @@ export const DashboardPage: React.FC<{ onOpenVisit?: (visitId: string) => void; 
   };
 
   const kpiCards = [
-    { label: 'Total Visits', value: kpis.total, icon: CalendarCheck, color: 'text-blue-600 bg-blue-50 dark:bg-blue-950/60 dark:text-blue-400' },
-    { label: 'Completed', value: `${kpis.completed} (${kpis.completionRate}%)`, icon: CheckCircle2, color: 'text-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 dark:text-emerald-400' },
-    { label: 'In Progress', value: kpis.inProgress, icon: Clock, color: 'text-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 dark:text-indigo-400' },
-    { label: 'Scheduled / Assigned', value: kpis.scheduled, icon: CalendarClock, color: 'text-sky-600 bg-sky-50 dark:bg-sky-950/60 dark:text-sky-400' },
-    { label: 'Pending Follow-up', value: kpis.pending, icon: PauseCircle, color: 'text-orange-600 bg-orange-50 dark:bg-orange-950/60 dark:text-orange-400' },
-    { label: 'Overdue Visits', value: kpis.overdue, icon: AlertTriangle, color: 'text-red-600 bg-red-50 dark:bg-red-950/60 dark:text-red-400' },
-    { label: 'Cancelled', value: kpis.cancelled, icon: XCircle, color: 'text-rose-600 bg-rose-50 dark:bg-rose-950/60 dark:text-rose-400' },
-    { label: 'Active Engineers', value: kpis.activeEngineers, icon: Users, color: 'text-violet-600 bg-violet-50 dark:bg-violet-950/60 dark:text-violet-400' },
-    { label: 'Clients / Sites', value: `${kpis.activeClients} / ${kpis.totalSites}`, icon: Building2, color: 'text-teal-600 bg-teal-50 dark:bg-teal-950/60 dark:text-teal-400' },
+    { label: tx('Total Visits', 'إجمالي الزيارات'), value: kpis.total, icon: CalendarCheck, color: 'text-blue-600 bg-blue-50 dark:bg-blue-950/60 dark:text-blue-400' },
+    { label: tx('Completed', 'المكتملة'), value: `${kpis.completed} (${kpis.completionRate}%)`, icon: CheckCircle2, color: 'text-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 dark:text-emerald-400' },
+    { label: tx('In Progress', 'قيد التنفيذ'), value: kpis.inProgress, icon: Clock, color: 'text-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 dark:text-indigo-400' },
+    { label: tx('Scheduled / Assigned', 'مجدولة / معينة'), value: kpis.scheduled, icon: CalendarClock, color: 'text-sky-600 bg-sky-50 dark:bg-sky-950/60 dark:text-sky-400' },
+    { label: tx('Pending Follow-up', 'بانتظار المتابعة'), value: kpis.pending, icon: PauseCircle, color: 'text-orange-600 bg-orange-50 dark:bg-orange-950/60 dark:text-orange-400' },
+    { label: tx('Overdue Visits', 'زيارات متأخرة'), value: kpis.overdue, icon: AlertTriangle, color: 'text-red-600 bg-red-50 dark:bg-red-950/60 dark:text-red-400' },
+    { label: tx('Cancelled', 'الملغاة'), value: kpis.cancelled, icon: XCircle, color: 'text-rose-600 bg-rose-50 dark:bg-rose-950/60 dark:text-rose-400' },
+    { label: tx('Active Engineers', 'المهندسون النشطون'), value: kpis.activeEngineers, icon: Users, color: 'text-violet-600 bg-violet-50 dark:bg-violet-950/60 dark:text-violet-400' },
+    { label: tx('Clients / Sites', 'العملاء / المواقع'), value: `${kpis.activeClients} / ${kpis.totalSites}`, icon: Building2, color: 'text-teal-600 bg-teal-50 dark:bg-teal-950/60 dark:text-teal-400' },
   ];
 
   return (
@@ -270,13 +270,13 @@ export const DashboardPage: React.FC<{ onOpenVisit?: (visitId: string) => void; 
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-200">
             <Filter className="w-4 h-4 text-blue-600" />
-            Real-Time Operational Filters
+            {tx('Real-Time Operational Filters', 'فلاتر العمليات الفورية')}
           </div>
           <button
             onClick={resetFilters}
             className="text-xs font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 flex items-center gap-1 cursor-pointer"
           >
-            <RotateCcw className="w-3.5 h-3.5" /> Reset Filters
+            <RotateCcw className="w-3.5 h-3.5" /> {tx('Reset Filters', 'إعادة ضبط الفلاتر')}
           </button>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
@@ -299,7 +299,7 @@ export const DashboardPage: React.FC<{ onOpenVisit?: (visitId: string) => void; 
             onChange={(e) => setEngineerId(e.target.value)}
             className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
           >
-            <option value="">All Engineers</option>
+            <option value="">{tx('All Engineers', 'جميع المهندسين')}</option>
             {engineers.map((e) => (
               <option key={e.id} value={e.id}>{e.full_name} ({e.specialization})</option>
             ))}
@@ -309,7 +309,7 @@ export const DashboardPage: React.FC<{ onOpenVisit?: (visitId: string) => void; 
             onChange={(e) => { setClientId(e.target.value); setSiteId(''); }}
             className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
           >
-            <option value="">All Clients</option>
+            <option value="">{tx('All Clients', 'جميع العملاء')}</option>
             {clients.map((c) => (
               <option key={c.id} value={c.id}>{c.name}</option>
             ))}
@@ -319,7 +319,7 @@ export const DashboardPage: React.FC<{ onOpenVisit?: (visitId: string) => void; 
             onChange={(e) => setSiteId(e.target.value)}
             className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
           >
-            <option value="">All Sites</option>
+            <option value="">{tx('All Sites', 'جميع المواقع')}</option>
             {availableSites.map((s) => (
               <option key={s.id} value={s.id}>{s.name}</option>
             ))}
@@ -328,7 +328,7 @@ export const DashboardPage: React.FC<{ onOpenVisit?: (visitId: string) => void; 
             categoryCode="service_type"
             value={serviceType}
             onChange={(val) => setServiceType(val as '' | ServiceType)}
-            allOptionLabel="All Service Types"
+            allOptionLabel={tx('All Service Types', 'جميع أنواع الخدمات')}
             className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium"
           />
         </div>
@@ -397,43 +397,45 @@ export const DashboardPage: React.FC<{ onOpenVisit?: (visitId: string) => void; 
           <div>
             <h3 className="font-semibold text-sm text-slate-800 dark:text-slate-100 flex items-center gap-2">
               <Wallet className="w-4 h-4 text-blue-600" />
-              Cash Custody &amp; Visit Expense Financial Overview
+              {tx('Cash Custody & Visit Expense Financial Overview', 'ملخص العهد النقدية ومصاريف الزيارات')}
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">Live cash distributed to engineers, field expenses, balances, and approvals</p>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {tx('Live cash distributed to engineers, field expenses, balances, and approvals', 'العهد المسلمة للمهندسين والمصاريف الفعلية والأرصدة والاعتمادات')}
+            </p>
           </div>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
           <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col justify-between">
             <div className="flex items-start justify-between gap-2">
-              <span className="text-[11px] font-medium text-slate-500">Total Cash Distributed</span>
+              <span className="text-[11px] font-medium text-slate-500">{tx('Total Cash Distributed', 'إجمالي العهد الموزعة')}</span>
               <Wallet className="w-4 h-4 text-blue-600 shrink-0" />
             </div>
             <div className="text-lg font-bold mt-2">${financialKpis.distributed.toFixed(2)}</div>
           </div>
           <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col justify-between">
             <div className="flex items-start justify-between gap-2">
-              <span className="text-[11px] font-medium text-slate-500">Total Expenses</span>
+              <span className="text-[11px] font-medium text-slate-500">{tx('Total Expenses', 'إجمالي المصروفات')}</span>
               <Receipt className="w-4 h-4 text-indigo-600 shrink-0" />
             </div>
             <div className="text-lg font-bold text-indigo-600 dark:text-indigo-400 mt-2">${financialKpis.expenses.toFixed(2)}</div>
           </div>
           <div className="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 flex flex-col justify-between">
             <div className="flex items-start justify-between gap-2">
-              <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">Total Remaining Cash</span>
+              <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">{tx('Total Remaining Cash', 'إجمالي الرصيد المتبقي')}</span>
               <PiggyBank className="w-4 h-4 text-emerald-600 shrink-0" />
             </div>
             <div className="text-lg font-bold text-emerald-700 dark:text-emerald-300 mt-2">${financialKpis.remaining.toFixed(2)}</div>
           </div>
           <div className="p-3.5 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 flex flex-col justify-between">
             <div className="flex items-start justify-between gap-2">
-              <span className="text-[11px] font-medium text-rose-700 dark:text-rose-400">Additional Amount Spent</span>
+              <span className="text-[11px] font-medium text-rose-700 dark:text-rose-400">{tx('Additional Amount Spent', 'إجمالي المصروف الإضافي')}</span>
               <TrendingUp className="w-4 h-4 text-rose-600 shrink-0" />
             </div>
             <div className="text-lg font-bold text-rose-700 dark:text-rose-300 mt-2">${financialKpis.additional.toFixed(2)}</div>
           </div>
           <div className="p-3.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 flex flex-col justify-between">
             <div className="flex items-start justify-between gap-2">
-              <span className="text-[11px] font-medium text-amber-800 dark:text-amber-300">Pending Expense Approvals</span>
+              <span className="text-[11px] font-medium text-amber-800 dark:text-amber-300">{tx('Pending Expense Approvals', 'موافقات مصاريف معلقة')}</span>
               <ClipboardCheck className="w-4 h-4 text-amber-600 shrink-0" />
             </div>
             <div className="text-lg font-bold text-amber-800 dark:text-amber-300 mt-2">{financialKpis.pendingApprovals}</div>
@@ -618,28 +620,31 @@ export const DashboardPage: React.FC<{ onOpenVisit?: (visitId: string) => void; 
           <div className="flex items-center gap-2">
             <Trophy className="w-5 h-5 text-amber-500" />
             <div>
-              <h3 className="font-semibold text-sm">Engineer Performance Leaderboard</h3>
+              <h3 className="font-semibold text-sm">{tx('Engineer Performance Leaderboard', 'ترتيب أداء المهندسين')}</h3>
               <p className="text-xs text-slate-500">
-                Weighted score: Completion {weights.completion_rate}% &bull; CSAT {weights.csat}% &bull; Issues Resolved {weights.resolved_issues}% &bull; Speed {weights.on_time_speed}%
+                {tx(
+                  `Weighted score: Completion ${weights.completion_rate}% • CSAT ${weights.csat}% • Issues Resolved ${weights.resolved_issues}% • Speed ${weights.on_time_speed}%`,
+                  `التقييم الموزون: الإنجاز ${weights.completion_rate}% • رضا العملاء ${weights.csat}% • حل المشاكل ${weights.resolved_issues}% • السرعة ${weights.on_time_speed}%`
+                )}
               </p>
             </div>
           </div>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
+          <table className="w-full text-sm text-start">
             <thead className="bg-slate-50 dark:bg-slate-800/60 text-xs uppercase text-slate-500">
               <tr>
-                <th className="px-4 py-3">Rank</th>
-                <th className="px-4 py-3">Engineer</th>
-                <th className="px-4 py-3">Specialty</th>
-                <th className="px-4 py-3 text-right">Total</th>
-                <th className="px-4 py-3 text-right">Completed</th>
-                <th className="px-4 py-3 text-right">Pending</th>
-                <th className="px-4 py-3 text-right">Avg Time</th>
-                <th className="px-4 py-3 text-right">CSAT</th>
-                <th className="px-4 py-3 text-right">Resolved</th>
-                <th className="px-4 py-3 text-right">Follow-ups</th>
-                <th className="px-4 py-3 text-right">Score</th>
+                <th className="px-4 py-3">{tx('Rank', 'الترتيب')}</th>
+                <th className="px-4 py-3">{tx('Engineer', 'المهندس')}</th>
+                <th className="px-4 py-3">{tx('Specialty', 'التخصص')}</th>
+                <th className="px-4 py-3 text-end">{tx('Total', 'الإجمالي')}</th>
+                <th className="px-4 py-3 text-end">{tx('Completed', 'المكتملة')}</th>
+                <th className="px-4 py-3 text-end">{tx('Pending', 'المعلقة')}</th>
+                <th className="px-4 py-3 text-end">{tx('Avg Time', 'متوسط المدة')}</th>
+                <th className="px-4 py-3 text-end">{tx('CSAT', 'التقييم')}</th>
+                <th className="px-4 py-3 text-end">{tx('Resolved', 'تم الحل')}</th>
+                <th className="px-4 py-3 text-end">{tx('Follow-ups', 'المتابعات')}</th>
+                <th className="px-4 py-3 text-end">{tx('Score', 'النقاط')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">

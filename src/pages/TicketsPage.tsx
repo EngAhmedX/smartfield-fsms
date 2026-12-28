@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 
 export const TicketsPage: React.FC<{ onOpenVisit?: (visitId: string) => void }> = ({ onOpenVisit }) => {
-  const { tickets, user, refreshAll, showToast } = useAuth();
+  const { tickets, user, refreshAll, showToast, tx } = useAuth();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'' | TicketStatus>('');
   const [serviceFilter, setServiceFilter] = useState<'' | ServiceType>('');
@@ -86,11 +86,14 @@ export const TicketsPage: React.FC<{ onOpenVisit?: (visitId: string) => void }> 
         <div>
           <h2 className="text-xl font-bold tracking-tight">
             {user?.role === 'call_center'
-              ? 'Call Center Ticket Management'
-              : 'Support Tickets & Field Service Dispatch'}
+              ? tx('Call Center Ticket Management', 'إدارة تذاكر مركز الاتصال')
+              : tx('Support Tickets & Field Service Dispatch', 'تذاكر الدعم الفني وتوزيع المهام الميدانية')}
           </h2>
           <p className="text-xs text-slate-500">
-            Intake customer support tickets, evaluate engineer availability &amp; proximity, and track linked field visits.
+            {tx(
+              'Intake customer support tickets, evaluate engineer availability & proximity, and track linked field visits.',
+              'استقبال تذاكر دعم العملاء وتقييم توفر المهندسين والمسافة ومتابعة الزيارات المرتبطة.'
+            )}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -100,19 +103,19 @@ export const TicketsPage: React.FC<{ onOpenVisit?: (visitId: string) => void }> 
                 onClick={() => setShowImport(true)}
                 className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
-                <Upload className="w-3.5 h-3.5 text-blue-600" /> Import
+                <Upload className="w-3.5 h-3.5 text-blue-600" /> {tx('Import', 'استيراد')}
               </button>
               <button
                 onClick={() => setShowExport(true)}
                 className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
-                <Download className="w-3.5 h-3.5 text-emerald-600" /> Export
+                <Download className="w-3.5 h-3.5 text-emerald-600" /> {tx('Export', 'تصدير')}
               </button>
               <button
                 onClick={() => setShowCreate(true)}
                 className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-2 shadow-sm cursor-pointer"
               >
-                <Plus className="w-4 h-4" /> New Support Ticket
+                <Plus className="w-4 h-4" /> {tx('New Support Ticket', 'تذكرة دعم جديدة')}
               </button>
             </>
           )}
@@ -122,11 +125,11 @@ export const TicketsPage: React.FC<{ onOpenVisit?: (visitId: string) => void }> 
       {/* Queue Summary */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
         {[
-          { label: 'Waiting for Assignment', value: stats.waiting, color: 'text-amber-600 border-amber-200 dark:border-amber-800' },
-          { label: 'Assigned / Scheduled', value: stats.assigned, color: 'text-indigo-600 border-indigo-200 dark:border-indigo-800' },
-          { label: 'Active On-Site', value: stats.active, color: 'text-blue-600 border-blue-200 dark:border-blue-800' },
-          { label: 'Resolved', value: stats.resolved, color: 'text-emerald-600 border-emerald-200 dark:border-emerald-800' },
-          { label: 'Pending', value: stats.pending, color: 'text-orange-600 border-orange-200 dark:border-orange-800' },
+          { label: tx('Waiting for Assignment', 'بانتظار التعيين'), value: stats.waiting, color: 'text-amber-600 border-amber-200 dark:border-amber-800' },
+          { label: tx('Assigned / Scheduled', 'معينة / مجدولة'), value: stats.assigned, color: 'text-indigo-600 border-indigo-200 dark:border-indigo-800' },
+          { label: tx('Active On-Site', 'قيد التنفيذ بالموقع'), value: stats.active, color: 'text-blue-600 border-blue-200 dark:border-blue-800' },
+          { label: tx('Resolved', 'تم الحل'), value: stats.resolved, color: 'text-emerald-600 border-emerald-200 dark:border-emerald-800' },
+          { label: tx('Pending', 'معلقة'), value: stats.pending, color: 'text-orange-600 border-orange-200 dark:border-orange-800' },
         ].map((s) => (
           <div key={s.label} className={`bg-white dark:bg-slate-900 rounded-2xl border p-4 shadow-sm ${s.color}`}>
             <div className="text-2xl font-bold">{s.value}</div>
@@ -143,7 +146,7 @@ export const TicketsPage: React.FC<{ onOpenVisit?: (visitId: string) => void }> 
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search ticket #, client, site, category, engineer..."
+            placeholder={tx('Search ticket #, client, site, category, engineer...', 'ابحث برقم التذكرة أو العميل أو الموقع أو الفئة...')}
             className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
           />
         </div>
@@ -151,21 +154,21 @@ export const TicketsPage: React.FC<{ onOpenVisit?: (visitId: string) => void }> 
           categoryCode="ticket_status"
           value={statusFilter}
           onChange={(val) => setStatusFilter(val as '' | TicketStatus)}
-          allOptionLabel="All Statuses"
+          allOptionLabel={tx('All Statuses', 'كل الحالات')}
           className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium"
         />
         <DynamicSelect
           categoryCode="service_type"
           value={serviceFilter}
           onChange={(val) => setServiceFilter(val as '' | ServiceType)}
-          allOptionLabel="All Services"
+          allOptionLabel={tx('All Services', 'كل الخدمات')}
           className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium"
         />
         <DynamicSelect
           categoryCode="ticket_priority"
           value={priorityFilter}
           onChange={(val) => setPriorityFilter(val as '' | VisitPriority)}
-          allOptionLabel="All Priorities"
+          allOptionLabel={tx('All Priorities', 'كل الأولويات')}
           className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium"
         />
       </div>
@@ -173,17 +176,17 @@ export const TicketsPage: React.FC<{ onOpenVisit?: (visitId: string) => void }> 
       {/* Tickets Table */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
+          <table className="w-full text-sm text-start">
             <thead className="bg-slate-50 dark:bg-slate-800/60 text-xs uppercase text-slate-500">
               <tr>
-                <th className="px-4 py-3">Ticket #</th>
-                <th className="px-4 py-3">Client / Site</th>
-                <th className="px-4 py-3">Category &amp; Issue</th>
-                <th className="px-4 py-3">Requested Slot</th>
-                <th className="px-4 py-3">Service</th>
-                <th className="px-4 py-3">Priority</th>
-                <th className="px-4 py-3">Status &amp; Linked Visit</th>
-                <th className="px-4 py-3 text-right">Actions</th>
+                <th className="px-4 py-3">{tx('Ticket #', 'رقم التذكرة')}</th>
+                <th className="px-4 py-3">{tx('Client / Site', 'العميل / الموقع')}</th>
+                <th className="px-4 py-3">{tx('Category & Issue', 'الفئة والمشكلة')}</th>
+                <th className="px-4 py-3">{tx('Requested Slot', 'الموعد المطلوب')}</th>
+                <th className="px-4 py-3">{tx('Service', 'الخدمة')}</th>
+                <th className="px-4 py-3">{tx('Priority', 'الأولوية')}</th>
+                <th className="px-4 py-3">{tx('Status & Linked Visit', 'الحالة والزيارة')}</th>
+                <th className="px-4 py-3 text-end">{tx('Actions', 'الإجراءات')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">

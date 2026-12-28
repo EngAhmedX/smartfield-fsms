@@ -1,4 +1,5 @@
 export type UserRole = 'admin' | 'manager' | 'engineer' | 'call_center';
+export type Language = 'en' | 'ar';
 export type ServiceType = 'SW' | 'HW' | 'SW and HW' | 'Both';
 export type VisitPriority = 'Low' | 'Medium' | 'High' | 'Critical';
 export type VisitStatus =
@@ -94,6 +95,7 @@ export interface User {
   department?: string;
   engineer_level?: string;
   avatar_url?: string;
+  preferred_language?: Language;
   role: UserRole;
   specialization: ServiceType;
   is_active: boolean | number;

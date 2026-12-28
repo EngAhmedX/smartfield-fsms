@@ -4,10 +4,10 @@ import { api } from '../lib/api';
 import { RoleBadge, ServiceTypeBadge } from '../components/ui/Badges';
 import { DynamicSelect } from '../components/ui/DynamicSelect';
 import type { ServiceType } from '../types';
-import { User as UserIcon, Mail, Phone, MessageSquare, Briefcase, CheckCircle2, Lock, ExternalLink, Star, Camera, Trash2 } from 'lucide-react';
+import { User as UserIcon, Mail, Phone, MessageSquare, Briefcase, CheckCircle2, Lock, ExternalLink, Star, Camera, Trash2, Languages } from 'lucide-react';
 
 export const ProfilePage: React.FC = () => {
-  const { user, setUser, visits, refreshAll, showToast } = useAuth();
+  const { user, setUser, visits, refreshAll, showToast, language, setLanguage, tx } = useAuth();
   if (!user) return null;
 
   const [fullName, setFullName] = useState(user.full_name || '');
@@ -98,10 +98,61 @@ export const ProfilePage: React.FC = () => {
   return (
     <div className="max-w-4xl mx-auto space-y-6">
       <div>
-        <h2 className="text-xl font-bold tracking-tight">My Employee Profile</h2>
+        <h2 className="text-xl font-bold tracking-tight">{tx('My Employee Profile', 'ملفي الشخصي للموظف')}</h2>
         <p className="text-xs text-slate-500">
-          Keep your email and international WhatsApp number up to date to receive automated visit assignment, reschedule, and cancellation alerts.
+          {tx(
+            'Manage your personal interface language, profile photo, email, and WhatsApp dispatch alerts.',
+            'تحكم في لغة واجهتك الشخصية، وصورة الحساب، والبريد الإلكتروني، وإشعارات الواتساب.'
+          )}
         </p>
+      </div>
+
+      {/* Per-User Interface Language Card */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center shrink-0">
+            <Languages className="w-5 h-5" />
+          </div>
+          <div>
+            <h3 className="font-bold text-sm">{tx('Personal Interface Language', 'لغة الواجهة الخاصة بك')}</h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {tx(
+                'Saved strictly to your account. Changing your language never affects any other user.',
+                'تُحفظ لحسابك الشخصي فقط. تغيير اللغة لا يؤثر نهائياً على باقي المستخدمين.'
+              )}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={async () => {
+              await setLanguage('en');
+              showToast('Language set to English for your account', 'info');
+            }}
+            className={`px-4 py-2 rounded-xl text-xs font-semibold border cursor-pointer transition ${
+              language === 'en'
+                ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'
+            }`}
+          >
+            English (LTR)
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              await setLanguage('ar');
+              showToast('تم ضبط اللغة العربية لحسابك الشخصي', 'info');
+            }}
+            className={`px-4 py-2 rounded-xl text-xs font-semibold border cursor-pointer transition ${
+              language === 'ar'
+                ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'
+            }`}
+          >
+            العربية (RTL)
+          </button>
+        </div>
       </div>
 
       {/* Summary Banner */}
@@ -186,12 +237,12 @@ export const ProfilePage: React.FC = () => {
           className="lg:col-span-2 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm space-y-4"
         >
           <h3 className="font-semibold text-sm flex items-center gap-2">
-            <UserIcon className="w-4 h-4 text-blue-600" /> Contact &amp; WhatsApp Dispatch Details
+            <UserIcon className="w-4 h-4 text-blue-600" /> {tx('Contact & WhatsApp Dispatch Details', 'بيانات التواصل وتنبيهات الواتساب')}
           </h3>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Full Name *</label>
+              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">{tx('Full Name *', 'الاسم الكامل *')}</label>
               <input
                 type="text"
                 required
@@ -311,7 +362,7 @@ export const ProfilePage: React.FC = () => {
               className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-60"
             >
               <CheckCircle2 className="w-4 h-4" />
-              {saving ? 'Saving...' : 'Save Profile'}
+              {saving ? tx('Saving...', 'جاري الحفظ...') : tx('Save Profile', 'حفظ الملف الشخصي')}
             </button>
           </div>
         </form>

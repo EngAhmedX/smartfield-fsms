@@ -22,6 +22,7 @@ import {
   SlidersHorizontal,
   FolderKanban,
   FileSpreadsheet,
+  Languages,
 } from 'lucide-react';
 
 export type NavTab = 'dashboard' | 'tickets' | 'calendar' | 'visits' | 'mobile' | 'clients' | 'projects_assets' | 'reports' | 'import_export' | 'config' | 'admin' | 'profile';
@@ -33,7 +34,7 @@ interface AppShellProps {
 }
 
 export const AppShell: React.FC<AppShellProps> = ({ activeTab, onSelectTab, children }) => {
-  const { user, darkMode, toggleDarkMode, logout, notifications, refreshAll, visits, brand } = useAuth();
+  const { user, darkMode, toggleDarkMode, logout, notifications, refreshAll, visits, brand, language, isRtl, setLanguage, t, tx, showToast } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
 
@@ -43,19 +44,25 @@ export const AppShell: React.FC<AppShellProps> = ({ activeTab, onSelectTab, chil
   const hasDemoRecords = visits.some((v) => v.is_demo);
 
   const navItems: { id: NavTab; label: string; icon: React.ReactNode; roles: string[] }[] = [
-    { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="w-5 h-5" />, roles: ['admin', 'manager', 'engineer'] },
-    { id: 'tickets', label: 'Support Tickets', icon: <TicketIcon className="w-5 h-5" />, roles: ['admin', 'manager', 'call_center'] },
-    { id: 'calendar', label: 'Schedule Calendar', icon: <CalendarRange className="w-5 h-5" />, roles: ['admin', 'manager'] },
-    { id: 'visits', label: 'Visit Management', icon: <ClipboardList className="w-5 h-5" />, roles: ['admin', 'manager', 'engineer'] },
-    { id: 'mobile', label: 'Engineer Mobile', icon: <Smartphone className="w-5 h-5" />, roles: ['admin', 'manager', 'engineer'] },
-    { id: 'clients', label: 'Clients & Sites', icon: <Building2 className="w-5 h-5" />, roles: ['admin', 'manager', 'call_center'] },
-    { id: 'projects_assets', label: 'Projects & Assets', icon: <FolderKanban className="w-5 h-5" />, roles: ['admin', 'manager'] },
-    { id: 'reports', label: 'Reports & Export', icon: <FileBarChart2 className="w-5 h-5" />, roles: ['admin', 'manager'] },
-    { id: 'import_export', label: 'Import & Export', icon: <FileSpreadsheet className="w-5 h-5" />, roles: ['admin', 'manager', 'call_center'] },
-    { id: 'config', label: 'System Config', icon: <SlidersHorizontal className="w-5 h-5" />, roles: ['admin'] },
-    { id: 'admin', label: 'Admin & Audit', icon: <Settings className="w-5 h-5" />, roles: ['admin', 'manager'] },
-    { id: 'profile', label: 'My Profile', icon: <UserCircle2 className="w-5 h-5" />, roles: ['admin', 'manager', 'engineer', 'call_center'] },
+    { id: 'dashboard', label: t('nav.dashboard'), icon: <LayoutDashboard className="w-5 h-5" />, roles: ['admin', 'manager', 'engineer'] },
+    { id: 'tickets', label: t('nav.tickets'), icon: <TicketIcon className="w-5 h-5" />, roles: ['admin', 'manager', 'call_center'] },
+    { id: 'calendar', label: t('nav.calendar'), icon: <CalendarRange className="w-5 h-5" />, roles: ['admin', 'manager'] },
+    { id: 'visits', label: t('nav.visits'), icon: <ClipboardList className="w-5 h-5" />, roles: ['admin', 'manager', 'engineer'] },
+    { id: 'mobile', label: t('nav.mobile'), icon: <Smartphone className="w-5 h-5" />, roles: ['admin', 'manager', 'engineer'] },
+    { id: 'clients', label: t('nav.clients'), icon: <Building2 className="w-5 h-5" />, roles: ['admin', 'manager', 'call_center'] },
+    { id: 'projects_assets', label: t('nav.projects_assets'), icon: <FolderKanban className="w-5 h-5" />, roles: ['admin', 'manager'] },
+    { id: 'reports', label: t('nav.reports'), icon: <FileBarChart2 className="w-5 h-5" />, roles: ['admin', 'manager'] },
+    { id: 'import_export', label: t('nav.import_export'), icon: <FileSpreadsheet className="w-5 h-5" />, roles: ['admin', 'manager', 'call_center'] },
+    { id: 'config', label: t('nav.config'), icon: <SlidersHorizontal className="w-5 h-5" />, roles: ['admin'] },
+    { id: 'admin', label: t('nav.admin'), icon: <Settings className="w-5 h-5" />, roles: ['admin', 'manager'] },
+    { id: 'profile', label: t('nav.profile'), icon: <UserCircle2 className="w-5 h-5" />, roles: ['admin', 'manager', 'engineer', 'call_center'] },
   ];
+
+  const handleToggleLanguage = async () => {
+    const next = language === 'ar' ? 'en' : 'ar';
+    await setLanguage(next);
+    showToast(next === 'ar' ? 'تم تغيير لغة واجهتك إلى العربية' : 'Your interface language is now English', 'info');
+  };
 
   const visibleNav = navItems.filter((item) => item.roles.includes(user.role));
 
@@ -81,8 +88,12 @@ export const AppShell: React.FC<AppShellProps> = ({ activeTab, onSelectTab, chil
 
       {/* Sidebar */}
       <aside
-        className={`fixed lg:sticky top-0 left-0 z-50 h-screen w-64 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col transition-transform duration-200 ${
-          sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+        className={`fixed lg:sticky top-0 ${isRtl ? 'right-0 border-l' : 'left-0 border-r'} z-50 h-screen w-64 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 flex flex-col transition-transform duration-200 ${
+          sidebarOpen
+            ? 'translate-x-0'
+            : isRtl
+            ? 'translate-x-full lg:translate-x-0'
+            : '-translate-x-full lg:translate-x-0'
         }`}
       >
         <div className="h-16 px-5 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
@@ -157,7 +168,7 @@ export const AppShell: React.FC<AppShellProps> = ({ activeTab, onSelectTab, chil
             onClick={logout}
             className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
           >
-            <LogOut className="w-3.5 h-3.5" /> Sign Out
+            <LogOut className="w-3.5 h-3.5" /> {t('common.signOut')}
           </button>
         </div>
       </aside>
@@ -174,22 +185,32 @@ export const AppShell: React.FC<AppShellProps> = ({ activeTab, onSelectTab, chil
             >
               <Menu className="w-5 h-5" />
             </button>
-            <h1 className="text-base sm:text-lg font-semibold capitalize">
+            <h1 className="text-base sm:text-lg font-semibold">
               {navItems.find((n) => n.id === activeTab)?.label}
             </h1>
             {hasDemoRecords && (
               <span className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800">
-                Demo Dataset Active
+                {t('common.demoDataActive')}
               </span>
             )}
           </div>
 
           <div className="flex items-center gap-2">
+            {/* Per-User Language Toggle */}
+            <button
+              onClick={handleToggleLanguage}
+              className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+              title={tx('Switch your interface language (does not affect other users)', 'تغيير لغة واجهتك الشخصية (لا يؤثر على باقي المستخدمين)')}
+            >
+              <Languages className="w-4 h-4 text-blue-600" />
+              <span>{language === 'ar' ? 'EN' : 'العربية'}</span>
+            </button>
+
             {/* Theme toggle */}
             <button
               onClick={toggleDarkMode}
               className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition cursor-pointer"
-              title={darkMode ? 'Switch to light theme' : 'Switch to dark theme'}
+              title={t('common.darkMode')}
             >
               {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
@@ -199,7 +220,7 @@ export const AppShell: React.FC<AppShellProps> = ({ activeTab, onSelectTab, chil
               <button
                 onClick={() => setNotifOpen((o) => !o)}
                 className="relative p-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition cursor-pointer"
-                aria-label="Notifications"
+                aria-label={t('common.notifications')}
               >
                 <Bell className="w-4 h-4" />
                 {unreadCount > 0 && (
@@ -210,21 +231,23 @@ export const AppShell: React.FC<AppShellProps> = ({ activeTab, onSelectTab, chil
               </button>
 
               {notifOpen && (
-                <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 overflow-hidden z-50">
+                <div className={`absolute ${isRtl ? 'left-0' : 'right-0'} mt-2 w-80 sm:w-96 bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 overflow-hidden z-50`}>
                   <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                    <span className="font-semibold text-sm">Notifications ({unreadCount} unread)</span>
+                    <span className="font-semibold text-sm">
+                      {t('common.notifications')} ({unreadCount} {tx('unread', 'غير مقروء')})
+                    </span>
                     {unreadCount > 0 && (
                       <button
                         onClick={handleMarkAllRead}
                         className="text-xs text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 cursor-pointer"
                       >
-                        <CheckCheck className="w-3.5 h-3.5" /> Mark all read
+                        <CheckCheck className="w-3.5 h-3.5" /> {t('common.markAllRead')}
                       </button>
                     )}
                   </div>
                   <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
                     {notifications.length === 0 ? (
-                      <div className="p-6 text-center text-sm text-slate-500">No notifications yet.</div>
+                      <div className="p-6 text-center text-sm text-slate-500">{t('common.noNotifications')}</div>
                     ) : (
                       notifications.map((n) => (
                         <div

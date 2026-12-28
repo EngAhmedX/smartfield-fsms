@@ -44,6 +44,7 @@ export function initSchema() {
       role TEXT NOT NULL CHECK(role IN ('admin','manager','engineer','call_center')),
       specialization TEXT DEFAULT 'SW and HW',
       avatar_url TEXT DEFAULT '',
+      preferred_language TEXT NOT NULL DEFAULT 'en',
       is_active INTEGER NOT NULL DEFAULT 1,
       is_demo INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -646,6 +647,9 @@ export function initSchema() {
   }
   if (!userCols.includes('employee_code')) {
     db.exec("ALTER TABLE users ADD COLUMN employee_code TEXT DEFAULT '';");
+  }
+  if (!userCols.includes('preferred_language')) {
+    db.exec("ALTER TABLE users ADD COLUMN preferred_language TEXT NOT NULL DEFAULT 'en';");
   }
   const clientCols = db.prepare('PRAGMA table_info(clients)').all().map((c) => c.name);
   if (!clientCols.includes('customer_code')) {

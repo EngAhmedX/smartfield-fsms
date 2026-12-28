@@ -53,6 +53,11 @@ export const api = {
   me: () => request<{ user: any }>('/auth/me'),
   getProfile: () => request<any>('/profile'),
   updateProfile: (data: any) => request<any>('/profile', { method: 'PATCH', body: JSON.stringify(data) }),
+  updateLanguage: (language: 'en' | 'ar') =>
+    request<{ ok: boolean; preferred_language: 'en' | 'ar' }>('/profile/language', {
+      method: 'PATCH',
+      body: JSON.stringify({ language }),
+    }),
   uploadProfileAvatar: (file: File) => {
     const fd = new FormData();
     fd.append('avatar', file);

@@ -9,7 +9,7 @@ import type { Client, ServiceType, Site } from '../types';
 import { Building2, MapPin, Plus, Cpu, Code2, History, X, Phone, Mail, Upload, Download, Trash2 } from 'lucide-react';
 
 export const ClientsSitesPage: React.FC<{ onOpenVisit?: (visitId: string) => void }> = ({ onOpenVisit }) => {
-  const { user, clients, visits, getDefaultOptionName, refreshAll, showToast } = useAuth();
+  const { user, clients, visits, getDefaultOptionName, refreshAll, showToast, tx } = useAuth();
   const [selectedClientId, setSelectedClientId] = useState<string>(clients[0]?.id || '');
   const [selectedSiteId, setSelectedSiteId] = useState<string>('');
   const [showClientModal, setShowClientModal] = useState(false);
@@ -155,8 +155,10 @@ export const ClientsSitesPage: React.FC<{ onOpenVisit?: (visitId: string) => voi
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold tracking-tight">Clients &amp; Sites Directory</h2>
-          <p className="text-xs text-slate-500">Manage enterprise accounts, branch sites, installed SW/HW assets, and visit history</p>
+          <h2 className="text-xl font-bold tracking-tight">{tx('Clients & Sites Directory', 'دليل العملاء والمواقع')}</h2>
+          <p className="text-xs text-slate-500">
+            {tx('Manage enterprise accounts, branch sites, installed SW/HW assets, and visit history', 'إدارة حسابات العملاء والفروع والأنظمة المثبتة وسجل الزيارات')}
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {canImportMaster && (
@@ -165,13 +167,13 @@ export const ClientsSitesPage: React.FC<{ onOpenVisit?: (visitId: string) => voi
                 onClick={() => setImportModule('clients')}
                 className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
-                <Upload className="w-3.5 h-3.5 text-blue-600" /> Import Clients
+                <Upload className="w-3.5 h-3.5 text-blue-600" /> {tx('Import Clients', 'استيراد العملاء')}
               </button>
               <button
                 onClick={() => setImportModule('sites')}
                 className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
-                <Upload className="w-3.5 h-3.5 text-blue-600" /> Import Sites
+                <Upload className="w-3.5 h-3.5 text-blue-600" /> {tx('Import Sites', 'استيراد المواقع')}
               </button>
             </>
           )}
@@ -179,19 +181,19 @@ export const ClientsSitesPage: React.FC<{ onOpenVisit?: (visitId: string) => voi
             onClick={() => setExportModule('clients')}
             className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5 text-emerald-600" /> Export Clients
+            <Download className="w-3.5 h-3.5 text-emerald-600" /> {tx('Export Clients', 'تصدير العملاء')}
           </button>
           <button
             onClick={() => setExportModule('sites')}
             className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5 text-emerald-600" /> Export Sites
+            <Download className="w-3.5 h-3.5 text-emerald-600" /> {tx('Export Sites', 'تصدير المواقع')}
           </button>
           <button
             onClick={() => setShowClientModal(true)}
             className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer"
           >
-            <Plus className="w-4 h-4" /> Add Client
+            <Plus className="w-4 h-4" /> {tx('Add Client', 'إضافة عميل')}
           </button>
         </div>
       </div>

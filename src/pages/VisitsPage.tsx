@@ -14,7 +14,7 @@ export const VisitsPage: React.FC<{ initialVisitId?: string | null; onClearIniti
   initialVisitId,
   onClearInitialVisit,
 }) => {
-  const { visits, user, refreshAll, showToast } = useAuth();
+  const { visits, user, refreshAll, showToast, tx } = useAuth();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'' | VisitStatus>('');
   const [serviceFilter, setServiceFilter] = useState<'' | ServiceType>('');
@@ -86,8 +86,10 @@ export const VisitsPage: React.FC<{ initialVisitId?: string | null; onClearIniti
       {/* Header & Controls */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold tracking-tight">Visit Management</h2>
-          <p className="text-xs text-slate-500">Schedule, dispatch, and monitor SW, HW, and Combined field visits</p>
+          <h2 className="text-xl font-bold tracking-tight">{tx('Visit Management', 'إدارة الزيارات الميدانية')}</h2>
+          <p className="text-xs text-slate-500">
+            {tx('Schedule, dispatch, and monitor SW, HW, and Combined field visits', 'جدولة وتوزيع ومتابعة زيارات البرمجيات والأجهزة والزيارات المشتركة')}
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {canCreate && (
@@ -95,21 +97,21 @@ export const VisitsPage: React.FC<{ initialVisitId?: string | null; onClearIniti
               onClick={() => setShowImport(true)}
               className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
             >
-              <Upload className="w-3.5 h-3.5 text-blue-600" /> Import
+              <Upload className="w-3.5 h-3.5 text-blue-600" /> {tx('Import', 'استيراد')}
             </button>
           )}
           <button
             onClick={() => setShowExport(true)}
             className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5 text-emerald-600" /> Export
+            <Download className="w-3.5 h-3.5 text-emerald-600" /> {tx('Export', 'تصدير')}
           </button>
           {canCreate && (
             <button
               onClick={() => setShowCreate(true)}
               className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-2 shadow-sm cursor-pointer"
             >
-              <Plus className="w-4 h-4" /> New Field Visit
+              <Plus className="w-4 h-4" /> {tx('New Field Visit', 'زيارة ميدانية جديدة')}
             </button>
           )}
         </div>
@@ -123,7 +125,7 @@ export const VisitsPage: React.FC<{ initialVisitId?: string | null; onClearIniti
             type="text"
             value={search}
             onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-            placeholder="Search ref #, client, site, engineer, purpose..."
+            placeholder={tx('Search ref #, client, site, engineer, purpose...', 'ابحث برقم الزيارة أو العميل أو الموقع أو المهندس...')}
             className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
           />
         </div>
@@ -131,21 +133,21 @@ export const VisitsPage: React.FC<{ initialVisitId?: string | null; onClearIniti
           categoryCode="service_type"
           value={serviceFilter}
           onChange={(val) => { setServiceFilter(val as '' | ServiceType); setPage(1); }}
-          allOptionLabel="All Service Types"
+          allOptionLabel={tx('All Service Types', 'كل أنواع الخدمات')}
           className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium"
         />
         <DynamicSelect
           categoryCode="visit_status"
           value={statusFilter}
           onChange={(val) => { setStatusFilter(val as '' | VisitStatus); setPage(1); }}
-          allOptionLabel="All Statuses"
+          allOptionLabel={tx('All Statuses', 'كل الحالات')}
           className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium"
         />
         <DynamicSelect
           categoryCode="visit_priority"
           value={priorityFilter}
           onChange={(val) => { setPriorityFilter(val as '' | VisitPriority); setPage(1); }}
-          allOptionLabel="All Priorities"
+          allOptionLabel={tx('All Priorities', 'كل الأولويات')}
           className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium"
         />
       </div>
@@ -153,24 +155,24 @@ export const VisitsPage: React.FC<{ initialVisitId?: string | null; onClearIniti
       {/* Table */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
+          <table className="w-full text-sm text-start">
             <thead className="bg-slate-50 dark:bg-slate-800/60 text-xs uppercase text-slate-500">
               <tr>
                 <th className="px-4 py-3 cursor-pointer" onClick={() => toggleSort('reference_number')}>
-                  <span className="inline-flex items-center gap-1">Ref # <ArrowUpDown className="w-3 h-3" /></span>
+                  <span className="inline-flex items-center gap-1">{tx('Ref #', 'المرجع')} <ArrowUpDown className="w-3 h-3" /></span>
                 </th>
-                <th className="px-4 py-3">Client / Site</th>
-                <th className="px-4 py-3">Engineer</th>
+                <th className="px-4 py-3">{tx('Client / Site', 'العميل / الموقع')}</th>
+                <th className="px-4 py-3">{tx('Engineer', 'المهندس')}</th>
                 <th className="px-4 py-3 cursor-pointer" onClick={() => toggleSort('visit_date')}>
-                  <span className="inline-flex items-center gap-1">Schedule <ArrowUpDown className="w-3 h-3" /></span>
+                  <span className="inline-flex items-center gap-1">{tx('Schedule', 'الموعد')} <ArrowUpDown className="w-3 h-3" /></span>
                 </th>
-                <th className="px-4 py-3">Service</th>
+                <th className="px-4 py-3">{tx('Service', 'الخدمة')}</th>
                 <th className="px-4 py-3 cursor-pointer" onClick={() => toggleSort('priority')}>
-                  <span className="inline-flex items-center gap-1">Priority <ArrowUpDown className="w-3 h-3" /></span>
+                  <span className="inline-flex items-center gap-1">{tx('Priority', 'الأولوية')} <ArrowUpDown className="w-3 h-3" /></span>
                 </th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Cash / Expenses</th>
-                <th className="px-4 py-3 text-right">Actions</th>
+                <th className="px-4 py-3">{tx('Status', 'الحالة')}</th>
+                <th className="px-4 py-3">{tx('Cash / Expenses', 'العهدة / المصاريف')}</th>
+                <th className="px-4 py-3 text-end">{tx('Actions', 'الإجراءات')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">

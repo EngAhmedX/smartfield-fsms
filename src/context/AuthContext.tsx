@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { api, getToken, setToken } from '../lib/api';
-import type { BrandConfig, Client, ConfigCategory, ConfigOption, ImportModuleMeta, LeaderboardWeights, NotificationItem, Project, Ticket, User, Visit, WhatsAppConfig } from '../types';
+import { translateKey, translateText } from '../lib/i18n';
+import type { BrandConfig, Client, ConfigCategory, ConfigOption, ImportModuleMeta, Language, LeaderboardWeights, NotificationItem, Project, Ticket, User, Visit, WhatsAppConfig } from '../types';
 
 const DEFAULT_BRAND: BrandConfig = {
   company_name: 'Smart Scientific Solutions 3S',
@@ -18,6 +19,11 @@ interface AuthContextValue {
   loading: boolean;
   darkMode: boolean;
   toggleDarkMode: () => void;
+  language: Language;
+  isRtl: boolean;
+  setLanguage: (lang: Language) => Promise<void>;
+  t: (key: string) => string;
+  tx: (en: string, ar: string) => string;
   login: (email: string, password: string) => Promise<void>;
   logout: () => void;
   visits: Visit[];
@@ -46,6 +52,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('fsms_theme') === 'dark');
+  const [guestLang, setGuestLang] = useState<Language>(() => (localStorage.getItem('fsms_guest_lang') === 'ar' ? 'ar' : 'en'));
+  const language: Language = user ? (user.preferred_language === 'ar' ? 'ar' : 'en') : guestLang;
+  const isRtl = language === 'ar';
   const [visits, setVisits] = useState<Visit[]>([]);
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
@@ -68,6 +77,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     document.documentElement.classList.toggle('dark', darkMode);
     localStorage.setItem('fsms_theme', darkMode ? 'dark' : 'light');
   }, [darkMode]);
+
+  useEffect(() => {
+    document.documentElement.lang = language;
+    document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
+  }, [language, isRtl]);
+
+  const setLanguage = useCallback(async (nextLang: Language) => {
+    if (user) {
+      setUser((prev) => (prev ? { ...prev, preferred_language: nextLang } : prev));
+      try {
+        await api.updateLanguage(nextLang);
+      } catch (err) {
+        console.error('Failed to persist language preference:', err);
+      }
+    } else {
+      setGuestLang(nextLang);
+      localStorage.setItem('fsms_guest_lang', nextLang);
+    }
+  }, [user]);
+
+  const t = useCallback((key: string) => translateKey(language, key), [language]);
+  const tx = useCallback((en: string, ar: string) => translateText(language, en, ar), [language]);
 
   useEffect(() => {
     document.documentElement.style.setProperty('--brand-primary', brand.primary_color || DEFAULT_BRAND.primary_color);
@@ -186,6 +217,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loading,
         darkMode,
         toggleDarkMode: () => setDarkMode((d) => !d),
+        language,
+        isRtl,
+        setLanguage,
+        t,
+        tx,
         login,
         logout,
         visits,
@@ -210,7 +246,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     >
       {children}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 animate-fade-in">
+        <div className={`fixed bottom-5 ${isRtl ? 'left-5' : 'right-5'} z-50 animate-fade-in`}>
           <div
             className={`px-4 py-3 rounded-xl shadow-lg border text-sm font-medium flex items-center gap-2 ${
               toast.type === 'error'

@@ -16,7 +16,7 @@ interface VisitDetailModalProps {
 }
 
 export const VisitDetailModal: React.FC<VisitDetailModalProps> = ({ visit: initialVisit, onClose }) => {
-  const { user, visits, refreshAll, showToast } = useAuth();
+  const { user, visits, refreshAll, showToast, tx } = useAuth();
   // Always read latest hydrated visit from context
   const visit = visits.find((v) => v.id === initialVisit.id) || initialVisit;
 
@@ -249,10 +249,10 @@ export const VisitDetailModal: React.FC<VisitDetailModalProps> = ({ visit: initi
         {/* Tabs */}
         <div className="px-6 border-b border-slate-200 dark:border-slate-800 flex gap-5 overflow-x-auto text-sm font-medium">
           {[
-            { id: 'overview', label: 'Overview & Check-In' },
-            { id: 'report', label: `Visit Report ${visit.report ? '✓' : ''}` },
-            { id: 'custody', label: `Cash Custody & Expenses (${visit.expenses?.length || 0})` },
-            { id: 'attachments', label: `Attachments (${visit.attachments.length})` },
+            { id: 'overview', label: tx('Overview & Check-In', 'نظرة عامة وتسجيل الحضور') },
+            { id: 'report', label: `${tx('Visit Report', 'تقرير الزيارة')} ${visit.report ? '✓' : ''}` },
+            { id: 'custody', label: `${tx('Cash Custody & Expenses', 'العهدة النقدية والمصاريف')} (${visit.expenses?.length || 0})` },
+            { id: 'attachments', label: `${tx('Attachments', 'المرفقات')} (${visit.attachments.length})` },
           ].map((t) => (
             <button
               key={t.id}
@@ -371,7 +371,7 @@ export const VisitDetailModal: React.FC<VisitDetailModalProps> = ({ visit: initi
                       onClick={() => handleStatusChange('On the Way')}
                       className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                     >
-                      <Navigation className="w-3.5 h-3.5" /> On the Way
+                      <Navigation className="w-3.5 h-3.5" /> {tx('On the Way', 'في الطريق')}
                     </button>
                   )}
                   {!visit.check_in_at && visit.status !== 'Completed' && (
@@ -380,7 +380,7 @@ export const VisitDetailModal: React.FC<VisitDetailModalProps> = ({ visit: initi
                       onClick={handleCheckIn}
                       className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                     >
-                      <LogIn className="w-3.5 h-3.5" /> Check In (GPS)
+                      <LogIn className="w-3.5 h-3.5" /> {tx('Check In (GPS)', 'تسجيل حضور (GPS)')}
                     </button>
                   )}
                   {visit.check_in_at && !visit.check_out_at && (
@@ -389,7 +389,7 @@ export const VisitDetailModal: React.FC<VisitDetailModalProps> = ({ visit: initi
                       onClick={() => handleCheckOut(true)}
                       className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                     >
-                      <LogOut className="w-3.5 h-3.5" /> Check Out &amp; Complete
+                      <LogOut className="w-3.5 h-3.5" /> {tx('Check Out & Complete', 'انصراف وإتمام الزيارة')}
                     </button>
                   )}
                   {visit.status !== 'Completed' && (
@@ -606,7 +606,7 @@ export const VisitDetailModal: React.FC<VisitDetailModalProps> = ({ visit: initi
                     disabled={busy}
                     className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
                   >
-                    {busy ? 'Saving...' : 'Submit Visit Report'}
+                    {busy ? tx('Saving...', 'جاري الحفظ...') : tx('Submit Visit Report', 'إرسال تقرير الزيارة')}
                   </button>
                 </div>
               )}

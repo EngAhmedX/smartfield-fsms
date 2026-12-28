@@ -28,7 +28,7 @@ const DEFAULT_WA_CONFIG: WhatsAppConfig = {
 };
 
 export const AdminPage: React.FC = () => {
-  const { user, users, visits, weights, whatsappConfig, brand, setBrand, refreshAll, showToast } = useAuth();
+  const { user, users, visits, weights, whatsappConfig, brand, setBrand, refreshAll, showToast, tx } = useAuth();
   const [deletingUser, setDeletingUser] = useState<User | null>(null);
   const [deleteUserVisitsCount, setDeleteUserVisitsCount] = useState(0);
   const [reassignEngineerId, setReassignEngineerId] = useState('');
@@ -340,9 +340,12 @@ export const AdminPage: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold tracking-tight">Administration, WhatsApp &amp; Audit Logs</h2>
+          <h2 className="text-xl font-bold tracking-tight">{tx('Administration, WhatsApp & Audit Logs', 'الإدارة والموظفون والواتساب وسجل التدقيق')}</h2>
           <p className="text-xs text-slate-500">
-            Manage employee profiles, Meta WhatsApp Cloud API integration, leaderboard criteria, and audit trail
+            {tx(
+              'Manage employee profiles, Meta WhatsApp Cloud API integration, leaderboard criteria, and audit trail',
+              'إدارة حسابات الموظفين، وتكامل Meta WhatsApp، ومعايير الترتيب، وسجل العمليات'
+            )}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -350,7 +353,7 @@ export const AdminPage: React.FC = () => {
             onClick={() => setShowExportEngineers(true)}
             className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5 text-emerald-600" /> Export Employees
+            <Download className="w-3.5 h-3.5 text-emerald-600" /> {tx('Export Employees', 'تصدير الموظفين')}
           </button>
           {isAdmin && (
             <>
@@ -358,19 +361,19 @@ export const AdminPage: React.FC = () => {
                 onClick={() => setShowImportEngineers(true)}
                 className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
-                <Upload className="w-3.5 h-3.5 text-blue-600" /> Import Employees
+                <Upload className="w-3.5 h-3.5 text-blue-600" /> {tx('Import Employees', 'استيراد الموظفين')}
               </button>
               <button
                 onClick={() => setShowClearDemoModal(true)}
                 className="px-3.5 py-2 rounded-xl border border-amber-300 text-amber-700 dark:text-amber-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
-                <Trash2 className="w-3.5 h-3.5" /> Clear Demo Data
+                <Trash2 className="w-3.5 h-3.5" /> {tx('Clear Demo Data', 'مسح البيانات التجريبية')}
               </button>
               <button
                 onClick={openCreateModal}
                 className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
               >
-                <Plus className="w-4 h-4" /> Add Employee
+                <Plus className="w-4 h-4" /> {tx('Add Employee', 'إضافة موظف')}
               </button>
             </>
           )}
@@ -380,19 +383,19 @@ export const AdminPage: React.FC = () => {
       {/* Users Table */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
         <div className="p-4 border-b border-slate-200 dark:border-slate-800 font-semibold text-sm flex items-center gap-2">
-          <Users className="w-4 h-4 text-blue-600" /> Employees &amp; Engineers ({users.length})
+          <Users className="w-4 h-4 text-blue-600" /> {tx('Employees & Engineers', 'الموظفون والمهندسون')} ({users.length})
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
+          <table className="w-full text-sm text-start">
             <thead className="bg-slate-50 dark:bg-slate-800/60 text-xs uppercase text-slate-500">
               <tr>
-                <th className="px-4 py-3">Name</th>
-                <th className="px-4 py-3">Email</th>
-                <th className="px-4 py-3">WhatsApp Phone</th>
-                <th className="px-4 py-3">Role</th>
-                <th className="px-4 py-3">Specialty</th>
-                <th className="px-4 py-3">Status</th>
-                {isAdmin && <th className="px-4 py-3 text-right">Action</th>}
+                <th className="px-4 py-3">{tx('Name', 'الاسم')}</th>
+                <th className="px-4 py-3">{tx('Email', 'البريد الإلكتروني')}</th>
+                <th className="px-4 py-3">{tx('WhatsApp Phone', 'رقم الواتساب')}</th>
+                <th className="px-4 py-3">{tx('Role', 'الدور')}</th>
+                <th className="px-4 py-3">{tx('Specialty', 'التخصص')}</th>
+                <th className="px-4 py-3">{tx('Status', 'الحالة')}</th>
+                {isAdmin && <th className="px-4 py-3 text-end">{tx('Action', 'إجراء')}</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
